@@ -108,7 +108,7 @@ pub trait RmApi {
         source_object: u32,
         flags: u32,
     ) -> Result<NvStatus, Unavailable> {
-        let _ = (client, parent, object, source_client, source_object, flags);
+        crate::discard::status((client, parent, object, source_client, source_object, flags));
         Err(Unavailable("RM API provider without DupObject"))
     }
     /// MapToCpu (+0x70) of `length` bytes at `offset` of `memory`.
@@ -121,7 +121,7 @@ pub trait RmApi {
         length: u64,
         flags: u32,
     ) -> Result<Result<CpuMapping, NvStatus>, Unavailable> {
-        let _ = (client, device, memory, offset, length, flags);
+        crate::discard::status((client, device, memory, offset, length, flags));
         Err(Unavailable("RM API provider without MapToCpu"))
     }
     /// UnmapFromCpu (+0x88).
@@ -133,7 +133,7 @@ pub trait RmApi {
         mapping: CpuMapping,
         flags: u32,
     ) -> Result<NvStatus, Unavailable> {
-        let _ = (client, device, memory, mapping, flags);
+        crate::discard::status((client, device, memory, mapping, flags));
         Err(Unavailable("RM API provider without UnmapFromCpu"))
     }
 }
@@ -401,7 +401,7 @@ impl GpuInfo {
         self.0[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     pub fn get32(&self, offset: usize) -> u32 {
-        u32::from_le_bytes(self.0[offset..offset + 4].try_into().unwrap())
+        crate::le::u32(&self.0, offset)
     }
 }
 
@@ -430,7 +430,7 @@ impl Default for Scratch {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 /// UVM link types (`UVM_LINK_TYPE_*`).
@@ -490,8 +490,7 @@ struct Link {
 /// +0 or in the 64-bit word at +0x10, convertLinkMasksToBitVector `_nv021659rm`),
 /// connected (+0x38) and not looped back (+0x39).
 fn usable_links(status: &[u8; NVLINK_STATUS_SIZE]) -> impl Iterator<Item = Link> + '_ {
-    let enabled =
-        u64::from(word(status, 0)) | u64::from_le_bytes(status[0x10..0x18].try_into().unwrap());
+    let enabled = u64::from(word(status, 0)) | crate::le::u64(status, 0x10);
     (0..64usize).filter_map(move |index| {
         let entry = &status[0x20 + 0xd0 * index..0x20 + 0xd0 * (index + 1)];
         if enabled >> index & 1 == 0 || entry[0x38] == 0 || entry[0x39] != 0 {
@@ -500,7 +499,7 @@ fn usable_links(status: &[u8; NVLINK_STATUS_SIZE]) -> impl Iterator<Item = Link>
         Some(Link {
             version: u32::from(entry[0xf]),
             rate: word(entry, 0x24),
-            remote: u64::from_le_bytes(entry[0x78..0x80].try_into().unwrap()),
+            remote: crate::le::u64(entry, 0x78),
         })
     })
 }
@@ -587,7 +586,7 @@ pub fn get_gpu_info(
     out: &mut GpuInfo,
     scratch: &mut Scratch,
 ) -> Result<NvStatus, Unavailable> {
-    let _ = client_info;
+    _ = client_info;
     let Some(gpu) = gpus.gpu_from_uuid(uuid)? else {
         return Ok(status::GPU_UUID_NOT_FOUND);
     };

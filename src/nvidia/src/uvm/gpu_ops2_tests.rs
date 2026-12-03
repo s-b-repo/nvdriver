@@ -216,7 +216,7 @@ impl RmApi for Api<'_> {
                     .try_into()
                     .unwrap(),
             );
-            let root = u64::from_le_bytes(recorded[..8].try_into().unwrap());
+            let root = crate::le::u64(&recorded, 0);
             if let Some(index) = state.space_of(handle) {
                 if state.spaces[index].0 {
                     state.spaces[index].2 = (command == 0x80_1813).then_some(root);

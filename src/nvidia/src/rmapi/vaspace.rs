@@ -70,10 +70,10 @@ pub const VAMODE_OPTIONAL: u32 = 0;
 pub const VAMODE_SINGLE: u32 = 1;
 
 fn word(params: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(params[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(params, offset)
 }
 fn quad(params: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(params[offset..offset + 8].try_into().unwrap())
+    crate::le::u64(params, offset)
 }
 fn put(params: &mut [u8], offset: usize, value: u32) {
     params[offset..offset + 4].copy_from_slice(&value.to_le_bytes());

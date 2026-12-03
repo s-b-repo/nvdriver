@@ -37,7 +37,7 @@ fn number(text: &str) -> u64 {
     u64::from_str_radix(text, 16).unwrap()
 }
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 fn caller(file: u64, admin: bool, gpu_access: u32) -> Caller {
@@ -1358,10 +1358,7 @@ fn nv50_p2p_alloc_and_free_matches_nv049876rm() {
             node.execute(&call(escape::RM_ALLOC), &mut top, params, &mut writes),
             0
         );
-        (
-            u32::from_le_bytes(top[40..44].try_into().unwrap()),
-            u32::from_le_bytes(top[8..12].try_into().unwrap()),
-        )
+        (crate::le::u32(&top, 40), crate::le::u32(&top, 8))
     };
     let free = |node: &mut ControlNode<8, 64>, root: u32, parent: u32, obj: u32| -> u32 {
         let mut top = [0u8; 0x10];
@@ -1373,7 +1370,7 @@ fn nv50_p2p_alloc_and_free_matches_nv049876rm() {
             node.execute(&call(escape::RM_FREE), &mut top, &mut [], &mut writes),
             0
         );
-        u32::from_le_bytes(top[12..16].try_into().unwrap())
+        crate::le::u32(&top, 12)
     };
 
     // Allocate root client, two devices, and two subdevices.
@@ -1443,14 +1440,8 @@ fn nv50_p2p_alloc_and_free_matches_nv049876rm() {
         alloc(&mut node, client, client, 0x5001, CLASS_P2P, &mut p2p).0,
         0
     );
-    assert_eq!(
-        u32::from_le_bytes(p2p[40..44].try_into().unwrap()),
-        u32::MAX
-    );
-    assert_eq!(
-        u32::from_le_bytes(p2p[56..60].try_into().unwrap()),
-        u32::MAX
-    );
+    assert_eq!(crate::le::u32(&p2p, 40), u32::MAX);
+    assert_eq!(crate::le::u32(&p2p, 56), u32::MAX);
 
     // Duplicate pair (even reversed) on same client -> INVALID_ARGUMENT (0x1f).
     let mut rev = [0u8; 72];
@@ -1707,27 +1698,15 @@ fn nvml_client_escapes_and_rm_controls() {
     let mut numa_buf = [0u8; 0x230];
     assert_eq!(system::numa_info(0x8000_0000, &mut numa_buf), 0);
     assert_eq!(i32::from_le_bytes(numa_buf[0..4].try_into().unwrap()), -1);
-    assert_eq!(
-        u64::from_le_bytes(numa_buf[8..16].try_into().unwrap()),
-        0x8000_0000
-    );
+    assert_eq!(crate::le::u64(&numa_buf, 8), 0x8000_0000);
 
     // Client controls 0x21b, 0x279, 0x289
     let mut pci = [0u8; 12];
     pci[0..4].copy_from_slice(&gpu_id.to_le_bytes());
     assert_eq!(client::get_pci_info(&node.gpus, &mut pci), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(pci[4..8].try_into().unwrap()),
-        gpu.card.pci_info.domain
-    );
-    assert_eq!(
-        u16::from_le_bytes(pci[8..10].try_into().unwrap()),
-        u16::from(gpu.card.pci_info.bus)
-    );
-    assert_eq!(
-        u16::from_le_bytes(pci[10..12].try_into().unwrap()),
-        u16::from(gpu.card.pci_info.slot)
-    );
+    assert_eq!(crate::le::u32(&pci, 4), gpu.card.pci_info.domain);
+    assert_eq!(crate::le::u16(&pci, 8), u16::from(gpu.card.pci_info.bus));
+    assert_eq!(crate::le::u16(&pci, 10), u16::from(gpu.card.pci_info.slot));
     let mut bad_pci = [0u8; 12];
     bad_pci[0..4].copy_from_slice(&0x9999u32.to_le_bytes());
     assert_eq!(
@@ -1822,7 +1801,7 @@ fn nvml_client_escapes_and_rm_controls() {
         ctrl(&mut node, CMD_PERF_GET_ENGINE_UTILIZATION, &mut eutil),
         0
     );
-    assert_eq!(u32::from_le_bytes(eutil[4..8].try_into().unwrap()), 0);
+    assert_eq!(crate::le::u32(&eutil, 4), 0);
     let mut throttle = [0xa5u8; 52];
     assert_eq!(
         ctrl(
@@ -1832,30 +1811,18 @@ fn nvml_client_escapes_and_rm_controls() {
         ),
         0
     );
-    assert_eq!(u32::from_le_bytes(throttle[0..4].try_into().unwrap()), 0xff);
-    assert_eq!(u32::from_le_bytes(throttle[4..8].try_into().unwrap()), 0x3f);
-    assert_eq!(
-        u32::from_le_bytes(throttle[8..12].try_into().unwrap()),
-        0x20
-    );
-    assert_eq!(
-        u32::from_le_bytes(throttle[12..16].try_into().unwrap()),
-        0x3f
-    );
-    assert_eq!(
-        u32::from_le_bytes(throttle[16..20].try_into().unwrap()),
-        0x3f
-    );
+    assert_eq!(crate::le::u32(&throttle, 0), 0xff);
+    assert_eq!(crate::le::u32(&throttle, 4), 0x3f);
+    assert_eq!(crate::le::u32(&throttle, 8), 0x20);
+    assert_eq!(crate::le::u32(&throttle, 12), 0x3f);
+    assert_eq!(crate::le::u32(&throttle, 16), 0x3f);
     assert_eq!(&throttle[20..52], &[0u8; 32]);
     let mut util2 = [0u8; 1168];
     util2[0..4].copy_from_slice(&2u32.to_le_bytes());
     util2[4..8].copy_from_slice(&1u32.to_le_bytes());
     util2[20..24].copy_from_slice(&0x10_0000u32.to_le_bytes());
     assert_eq!(ctrl(&mut node, CMD_PERF_GET_UTILIZATION_V2, &mut util2), 0);
-    assert_eq!(
-        u32::from_le_bytes(util2[0x48c..0x490].try_into().unwrap()),
-        1
-    );
+    assert_eq!(crate::le::u32(&util2, 0x48c), 1);
 
     // 0x20800513 thermal system execute v2
     let mut therm = [0u8; 1432];
@@ -1868,8 +1835,8 @@ fn nvml_client_escapes_and_rm_controls() {
         ctrl(&mut node, CMD_THERMAL_SYSTEM_EXECUTE_V2, &mut therm),
         0
     );
-    assert_eq!(u32::from_le_bytes(therm[16..20].try_into().unwrap()), 1);
-    assert_eq!(u32::from_le_bytes(therm[40..44].try_into().unwrap()), 34);
+    assert_eq!(crate::le::u32(&therm, 16), 1);
+    assert_eq!(crate::le::u32(&therm, 40), 34);
 
     // 0x20801303 BAR1 + CC protected memory indices
     let mut fb = [0u8; 1028];
@@ -1878,15 +1845,9 @@ fn nvml_client_escapes_and_rm_controls() {
     fb[12..16].copy_from_slice(&6u32.to_le_bytes()); // BAR1_AVAIL_SIZE
     fb[20..24].copy_from_slice(&0x30u32.to_le_bytes()); // CC protected mem
     assert_eq!(ctrl(&mut node, CMD_FB_INFO_V2, &mut fb), 0);
-    assert_eq!(
-        u32::from_le_bytes(fb[8..12].try_into().unwrap()),
-        0x200_0000
-    );
-    assert_eq!(
-        u32::from_le_bytes(fb[16..20].try_into().unwrap()),
-        0x1ff_f800
-    );
-    assert_eq!(u32::from_le_bytes(fb[24..28].try_into().unwrap()), 0);
+    assert_eq!(crate::le::u32(&fb, 8), 0x200_0000);
+    assert_eq!(crate::le::u32(&fb, 16), 0x1ff_f800);
+    assert_eq!(crate::le::u32(&fb, 24), 0);
 }
 
 #[test]
@@ -1914,19 +1875,10 @@ fn nvml_complete_parity_controls() {
         bus_info_v1(0x0000_0100, &bus_params, &mut nested),
         status::OK
     );
-    assert_eq!(u32::from_le_bytes(nested[4..8].try_into().unwrap()), 3);
-    assert_eq!(
-        u32::from_le_bytes(nested[12..16].try_into().unwrap()),
-        0x0445_4103
-    );
-    assert_eq!(
-        u32::from_le_bytes(nested[20..24].try_into().unwrap()),
-        0x1103_0100
-    );
-    assert_eq!(
-        u32::from_le_bytes(nested[28..32].try_into().unwrap()),
-        0x0022_2000
-    );
+    assert_eq!(crate::le::u32(&nested, 4), 3);
+    assert_eq!(crate::le::u32(&nested, 12), 0x0445_4103);
+    assert_eq!(crate::le::u32(&nested, 20), 0x1103_0100);
+    assert_eq!(crate::le::u32(&nested, 28), 0x0022_2000);
     // Unknown index -> NOT_SUPPORTED (so Host Max reports N/A)
     let mut bad_nested = [0u8; 8];
     bad_nested[0..4].copy_from_slice(&0x1cu32.to_le_bytes());
@@ -1954,14 +1906,8 @@ fn nvml_complete_parity_controls() {
         nvml_ctrl::bios_info_v1(&bios_params, &mut bios_nested),
         status::OK
     );
-    assert_eq!(
-        u32::from_le_bytes(bios_nested[4..8].try_into().unwrap()),
-        0x03
-    );
-    assert_eq!(
-        u32::from_le_bytes(bios_nested[12..16].try_into().unwrap()),
-        0x8800_4300
-    );
+    assert_eq!(crate::le::u32(&bios_nested, 4), 0x03);
+    assert_eq!(crate::le::u32(&bios_nested, 12), 0x8800_4300);
 
     // 3. 0x20800102 GPU_GET_INFO_V2 PDI indices 0x23/0x24
     let mut ginfo = [0u8; 564];
@@ -1969,14 +1915,8 @@ fn nvml_complete_parity_controls() {
     ginfo[4..8].copy_from_slice(&0x23u32.to_le_bytes());
     ginfo[12..16].copy_from_slice(&0x24u32.to_le_bytes());
     assert_eq!(gpu_info_v2(&mut ginfo), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(ginfo[8..12].try_into().unwrap()),
-        0xd23f_25ce
-    );
-    assert_eq!(
-        u32::from_le_bytes(ginfo[16..20].try_into().unwrap()),
-        0xd2c3
-    );
+    assert_eq!(crate::le::u32(&ginfo, 8), 0xd23f_25ce);
+    assert_eq!(crate::le::u32(&ginfo, 16), 0xd2c3);
 
     // 4. 0x20801303 FB_GET_INFO_V2 indices 0x1d (BAR1 avail) & 0x33 (CC protected)
     let mut fb = [0u8; 1028];
@@ -1992,11 +1932,8 @@ fn nvml_complete_parity_controls() {
         bar2_size: 32 << 20,
     };
     assert_eq!(fb_info_v2(&bars, 0, &mut fb), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(fb[8..12].try_into().unwrap()),
-        0x1ff_f800
-    );
-    assert_eq!(u32::from_le_bytes(fb[16..20].try_into().unwrap()), 0);
+    assert_eq!(crate::le::u32(&fb, 8), 0x1ff_f800);
+    assert_eq!(crate::le::u32(&fb, 16), 0);
 
     // 4b. 0x20801303 FB_GET_INFO_V2 with explicit hardware VRAM size on 16 GiB PCIe (256 MiB BAR1)
     let mut fb16 = [0u8; 1028];
@@ -2015,23 +1952,17 @@ fn nvml_complete_parity_controls() {
         fb_info_v2_with_usable(&small_bar1, 16u64 << 30, 0, &mut fb16),
         status::OK
     );
-    assert_eq!(
-        u32::from_le_bytes(fb16[8..12].try_into().unwrap()),
-        16 * 1024 * 1024
-    );
-    assert_eq!(
-        u32::from_le_bytes(fb16[16..20].try_into().unwrap()),
-        256 * 1024
-    );
+    assert_eq!(crate::le::u32(&fb16, 8), 16 * 1024 * 1024);
+    assert_eq!(crate::le::u32(&fb16, 16), 256 * 1024);
 
     // 5. Thermal thresholds (0x20808546), policy (0x2080852a), memory channel (0x2080853a/3b)
     let mut tev = [0u8; 24];
     tev[0] = 0x16; // GPU Shutdown Temp = 90 C
     assert_eq!(nvml_ctrl::thermal_event_temp(&mut tev), status::OK);
-    assert_eq!(u32::from_le_bytes(tev[4..8].try_into().unwrap()), 90 << 8);
+    assert_eq!(crate::le::u32(&tev, 4), 90 << 8);
     tev[0] = 0x0d; // GPU Slowdown Temp = 87 C
     assert_eq!(nvml_ctrl::thermal_event_temp(&mut tev), status::OK);
-    assert_eq!(u32::from_le_bytes(tev[4..8].try_into().unwrap()), 87 << 8);
+    assert_eq!(crate::le::u32(&tev, 4), 87 << 8);
     tev[0] = 0x08; // unsupported
     assert_eq!(
         nvml_ctrl::thermal_event_temp(&mut tev),
@@ -2040,48 +1971,27 @@ fn nvml_complete_parity_controls() {
 
     let mut tpol = [0u8; 1784];
     assert_eq!(nvml_ctrl::thermal_policy_info(&mut tpol), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(tpol[0x40..0x44].try_into().unwrap()),
-        83 << 8
-    );
-    assert_eq!(
-        u32::from_le_bytes(tpol[0xac..0xb0].try_into().unwrap()),
-        85 << 8
-    );
+    assert_eq!(crate::le::u32(&tpol, 0x40), 83 << 8);
+    assert_eq!(crate::le::u32(&tpol, 0xac), 85 << 8);
 
     let mut tchs = [0u8; 1832];
     tchs[4..8].copy_from_slice(&0x1000_0000u32.to_le_bytes()); // channel 28 (memory)
     assert_eq!(nvml_ctrl::thermal_channel_status(31, &mut tchs), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(tchs[0x648..0x64c].try_into().unwrap()),
-        1
-    );
-    assert_eq!(
-        u32::from_le_bytes(tchs[0x64c..0x650].try_into().unwrap()),
-        31 << 8
-    );
+    assert_eq!(crate::le::u32(&tchs, 0x648), 1);
+    assert_eq!(crate::le::u32(&tchs, 0x64c), 31 << 8);
 
     // 6. Power limits (0x2080a618 / 0x2080a61d / 0x2080a61f) & draw (0x2080a613)
     let mut ppol = std::vec![0u8; 8620];
     assert_eq!(nvml_ctrl::pmgr_pwr_policy_info(&mut ppol), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(ppol[0x3f0..0x3f4].try_into().unwrap()),
-        150_000
-    );
-    assert_eq!(
-        u32::from_le_bytes(ppol[0x3f4..0x3f8].try_into().unwrap()),
-        300_000
-    );
+    assert_eq!(crate::le::u32(&ppol, 0x3f0), 150_000);
+    assert_eq!(crate::le::u32(&ppol, 0x3f4), 300_000);
     let mut plim_client = [0u8; 12];
     plim_client[1] = 0xfd;
     assert_eq!(
         nvml_ctrl::pmgr_pwr_policy_limit_arb_input_get(&mut plim_client),
         status::OK
     );
-    assert_eq!(
-        u32::from_le_bytes(plim_client[4..8].try_into().unwrap()),
-        300_000
-    );
+    assert_eq!(crate::le::u32(&plim_client, 4), 300_000);
     let mut plim_short = [0u8; 8];
     assert_eq!(
         nvml_ctrl::pmgr_pwr_policy_limit_arb_input_get(&mut plim_short),
@@ -2089,7 +1999,7 @@ fn nvml_complete_parity_controls() {
     );
     let mut plim = [0u8; 8];
     assert_eq!(nvml_ctrl::pmgr_pwr_policy_limit_get(&mut plim), status::OK);
-    assert_eq!(u32::from_le_bytes(plim[4..8].try_into().unwrap()), 300_000);
+    assert_eq!(crate::le::u32(&plim, 4), 300_000);
 
     // 0x2080e61e (`_nv058597rm`): set power limit to 200 W, reject out-of-range, reset via 0xffffffff.
     let mut active_limit = nvml_ctrl::PMGR_PWR_LIMIT_DEFAULT_MW;
@@ -2106,7 +2016,7 @@ fn nvml_complete_parity_controls() {
         nvml_ctrl::pmgr_pwr_policy_limit_get_mw(active_limit, &mut plim),
         status::OK
     );
-    assert_eq!(u32::from_le_bytes(plim[4..8].try_into().unwrap()), 200_000);
+    assert_eq!(crate::le::u32(&plim, 4), 200_000);
     set_req[4..8].copy_from_slice(&50_000u32.to_le_bytes());
     assert_eq!(
         nvml_ctrl::pmgr_pwr_policy_limit_arb_input_set(&mut active_limit, &mut set_req),
@@ -2127,50 +2037,32 @@ fn nvml_complete_parity_controls() {
     assert_eq!(active_limit, nvml_ctrl::PMGR_PWR_LIMIT_DEFAULT_MW);
     let mut pstat = std::vec![0u8; 16916];
     assert_eq!(nvml_ctrl::pmgr_pwr_monitor_status(&mut pstat), status::OK);
-    assert_eq!(u32::from_le_bytes(pstat[8..12].try_into().unwrap()), 39_500);
+    assert_eq!(crate::le::u32(&pstat, 8), 39_500);
 
     // 7. Clocks (0x2080a0a7 / 0x2080a0a4) & Throttle (0x2080a081 / 0x2080a014)
     let mut pstates = std::vec![0u8; 14988];
     assert_eq!(nvml_ctrl::perf_pstates_info(&mut pstates), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(pstates[0x5a8..0x5ac].try_into().unwrap()),
-        1_530_000
-    );
-    assert_eq!(
-        u32::from_le_bytes(pstates[0x5d8..0x5dc].try_into().unwrap()),
-        877_000
-    );
-    assert_eq!(
-        u32::from_le_bytes(pstates[0x634..0x638].try_into().unwrap()),
-        1_372_000
-    );
+    assert_eq!(crate::le::u32(&pstates, 0x5a8), 1_530_000);
+    assert_eq!(crate::le::u32(&pstates, 0x5d8), 877_000);
+    assert_eq!(crate::le::u32(&pstates, 0x634), 1_372_000);
 
     let mut vpstates = std::vec![0u8; 67396];
     assert_eq!(nvml_ctrl::perf_vpstates_info(&mut vpstates), status::OK);
-    assert_eq!(
-        u32::from_le_bytes(vpstates[0x58..0x5c].try_into().unwrap()),
-        1290
-    );
-    assert_eq!(
-        u32::from_le_bytes(vpstates[0x68..0x6c].try_into().unwrap()),
-        877
-    );
-    assert_eq!(
-        u32::from_le_bytes(vpstates[0x160..0x164].try_into().unwrap()),
-        1530
-    );
+    assert_eq!(crate::le::u32(&vpstates, 0x58), 1290);
+    assert_eq!(crate::le::u32(&vpstates, 0x68), 877);
+    assert_eq!(crate::le::u32(&vpstates, 0x160), 1530);
 
     let mut dec = [0u8; 12];
     assert_eq!(
         nvml_ctrl::perf_get_perf_decrease_info_a014(&mut dec),
         status::OK
     );
-    assert_eq!(u32::from_le_bytes(dec[4..8].try_into().unwrap()), 4);
+    assert_eq!(crate::le::u32(&dec, 4), 4);
 
     // 8. Board / Part / InfoROM (0x208001a4 / 0x2080014b)
     let mut part = [0u8; 16];
     assert_eq!(nvml_ctrl::gpu_part_number(0x1db5, &mut part), status::OK);
-    assert_eq!(u32::from_le_bytes(part[0..4].try_into().unwrap()), 0x1db5);
+    assert_eq!(crate::le::u32(&part, 0), 0x1db5);
     let mut objv = [b'E', b'C', b'C', 0, 0];
     assert_eq!(nvml_ctrl::gpu_inforom_object_version(&mut objv), status::OK);
     assert_eq!((objv[3], objv[4]), (5, 0));
@@ -2202,21 +2094,21 @@ fn nvml_complete_parity_controls() {
             0
         }
     }
-    let _ = Control {
+    crate::discard::status(Control {
         client: 0,
         object: 0,
         cmd: super::client::CMD_GET_ACCOUNTING_STATE,
         flags: 0,
         params_size: 12,
         pointer_nonnull: true,
-    };
+    });
     let mut acc = [0u8; 12];
     acc[0..4].copy_from_slice(&0x0000_0100u32.to_le_bytes());
     assert_eq!(
         super::client::get_accounting_state(&OneGpu, &mut acc),
         status::OK
     );
-    assert_eq!(u32::from_le_bytes(acc[8..12].try_into().unwrap()), 1);
+    assert_eq!(crate::le::u32(&acc, 8), 1);
 }
 
 #[test]
@@ -2306,10 +2198,10 @@ fn ctrl_ext_rea_handlers_match_580_oracle() {
         ctrl_ext::dispatch(ctrl_ext::CMD_FB_GET_COMPRESSION_CAPS_1352, &mut fb52),
         Some(status::OK)
     );
-    assert_eq!(u64::from_le_bytes(fb52[0..8].try_into().unwrap()), 0x18);
-    assert_eq!(u64::from_le_bytes(fb52[8..16].try_into().unwrap()), 0x10);
-    assert_eq!(u64::from_le_bytes(fb52[16..24].try_into().unwrap()), 0x20);
-    assert_eq!(u32::from_le_bytes(fb52[24..28].try_into().unwrap()), 0);
+    assert_eq!(crate::le::u64(&fb52, 0), 0x18);
+    assert_eq!(crate::le::u64(&fb52, 8), 0x10);
+    assert_eq!(crate::le::u64(&fb52, 16), 0x20);
+    assert_eq!(crate::le::u32(&fb52, 24), 0);
 
     // 4. 0x2080a02e perf caps (flag=0 -> 0x02, flag=1 -> b & 0xfa)
     let mut p2e = [0xffu8, 0];
@@ -2346,7 +2238,7 @@ fn ctrl_ext_rea_handlers_match_580_oracle() {
         ctrl_ext::dispatch(ctrl_ext::CMD_PMGR_QUERY_A635, &mut pm35),
         Some(status::OK)
     );
-    assert_eq!(u32::from_le_bytes(pm35[4..8].try_into().unwrap()), 1);
+    assert_eq!(crate::le::u32(&pm35, 4), 1);
 
     // 7. 0x2080a70c lpwr counters (4 pairs, idx <= 3)
     let mut lp0c = [0xAAu8; 32];
@@ -2358,10 +2250,7 @@ fn ctrl_ext_rea_handlers_match_580_oracle() {
         Some(status::OK)
     );
     for i in 0..4usize {
-        assert_eq!(
-            u32::from_le_bytes(lp0c[i * 8 + 4..i * 8 + 8].try_into().unwrap()),
-            0
-        );
+        assert_eq!(crate::le::u32(&lp0c, i * 8 + 4), 0);
     }
     lp0c[16..20].copy_from_slice(&4u32.to_le_bytes());
     assert_eq!(

@@ -166,7 +166,6 @@ const APERTURE_SYSTEM_COHERENT: u64 = 2;
 /// nvGpuOpsBuildExternalAllocPtes (`_nv046777rm`) for memory of the mapping GPU itself.
 /// `with_object` says whether a Memory object stands behind the descriptor (external
 /// allocations) or not (context buffers): only the former looks at the format request.
-#[allow(clippy::too_many_arguments)]
 pub fn build_ptes(
     memory: &mut impl Memory,
     view: &MemoryView,
@@ -306,7 +305,6 @@ fn mappable(view: &MemoryView) -> Result<(), Result<NvStatus, Unavailable>> {
 
 /// `rm_gpu_ops_get_external_alloc_ptes` -> `_nv046815rm`: the PTEs of `size` bytes of a
 /// duplicated memory object from `offset`, written to `out` (the PTE buffer).
-#[allow(clippy::too_many_arguments)]
 pub fn get_external_alloc_ptes(
     objects: &mut impl Objects,
     memory: &mut impl Memory,
@@ -406,7 +404,6 @@ fn fill_memory_info(
 /// `rm_gpu_ops_dup_memory` -> `_nv046802rm` -> `_nv026760rm`: a reference of the
 /// session's client to a user's memory object, and its description. Returns the handle
 /// of the duplicate. `out` holds whatever was stored before a failure.
-#[allow(clippy::too_many_arguments)]
 pub fn dup_memory(
     api: &mut impl RmApi,
     objects: &mut impl Objects,

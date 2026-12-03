@@ -289,7 +289,7 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 fn set_word(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -395,7 +395,7 @@ fn replay(path: &str, tally: &mut Tally) {
             match escape_number {
                 UVM_REGISTER_GPU_VASPACE if before.len() >= 28 => {
                     if let Some((ours, space)) = handles(20) {
-                        let _ = node.classes.set_page_directory(
+                        crate::discard::status(node.classes.set_page_directory(
                             ours,
                             space,
                             Some(PageDir {
@@ -403,7 +403,7 @@ fn replay(path: &str, tally: &mut Tally) {
                                 entries: 4,
                                 sysmem: false,
                             }),
-                        );
+                        ));
                     }
                 }
                 UVM_REGISTER_CHANNEL if before.len() >= 28 => {
@@ -553,7 +553,7 @@ fn replay(path: &str, tally: &mut Tally) {
                 set_word(&mut top, 0, clients[&root]);
                 // The address the original returned for this mapping.
                 if escape_number == escape::RM_MAP_MEMORY {
-                    os.address = u64::from_le_bytes(after[32..40].try_into().unwrap());
+                    os.address = crate::le::u64(&after, 32);
                 }
                 label = std::format!("escape {escape_number:#x}");
             }
@@ -736,7 +736,7 @@ fn replay(path: &str, tally: &mut Tally) {
                 event::CLASS_OS_EVENT => {
                     // `data`: a kernel address there, a cookie here; neither is the
                     // descriptor number that was sent.
-                    let data = |block: &[u8]| u64::from_le_bytes(block[16..24].try_into().unwrap());
+                    let data = |block: &[u8]| crate::le::u64(block, 16);
                     let sent = data(&params_before);
                     assert!(
                         data(&params) != 0 && data(&params) != sent,

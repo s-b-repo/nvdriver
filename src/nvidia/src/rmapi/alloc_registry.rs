@@ -1013,7 +1013,6 @@ impl GpuSlotLedger {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn activate(
         &mut self,
         minor: usize,

@@ -148,7 +148,7 @@ pub fn subcontext_words(
 
 fn get(memory: &[u8], offset: u32) -> u32 {
     let offset = offset as usize;
-    u32::from_le_bytes(memory[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(memory, offset)
 }
 
 /// The RAMFC slot sequence of `_nv028300rm` for the image `fifo::initialize_ramfc` built

@@ -1803,7 +1803,14 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
             return Ok(());
         };
         for slot in 0..count {
-            let start = self.channels[index].as_ref().unwrap().ranges[slot];
+            let Some(start) = self
+                .channels
+                .get(index)
+                .and_then(|channel| channel.as_ref())
+                .map(|channel| channel.ranges[slot])
+            else {
+                continue;
+            };
             let Some(range_idx) = self.find(start) else {
                 continue;
             };
@@ -2384,7 +2391,6 @@ pub enum MmTarget<'a, const R: usize, const C: usize> {
 /// `filp->private_data` of a `/dev/nvidia-uvm` file (`uvm_fd_type_t`). The VA space lives
 /// in the file object because this crate has no heap; the adapter allocates one `File`
 /// per open.
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Debug)]
 pub enum File<const R: usize, const C: usize> {
     Uninitialized,
@@ -2785,7 +2791,7 @@ impl<const R: usize, const C: usize> KernelFile<R, C> {
                 ..
             }) => {
                 let base = *vma_base;
-                let _ = backend.managed_unmap(base);
+                crate::discard::status(backend.managed_unmap(base));
                 for slot in self.va_space.ranges.iter_mut() {
                     if matches!(
                         slot,

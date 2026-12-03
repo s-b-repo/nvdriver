@@ -398,7 +398,7 @@ impl<const N: usize, B: ResourceBackend> RmBackend for PerFileRm<N, B> {
             if p.len() != 12 {
                 return NvStatus::INVALID_ARGUMENT;
             }
-            let queried = u32::from_le_bytes(p[..4].try_into().unwrap());
+            let queried = crate::le::u32(p, 0);
             let Some(target) = self.object(r.h_client, queried) else {
                 return NvStatus(0x57);
             };
@@ -411,8 +411,8 @@ impl<const N: usize, B: ResourceBackend> RmBackend for PerFileRm<N, B> {
             if p.len() != 16 {
                 return NvStatus::INVALID_ARGUMENT;
             }
-            let queried = u32::from_le_bytes(p[..4].try_into().unwrap());
-            let index = u32::from_le_bytes(p[4..8].try_into().unwrap());
+            let queried = crate::le::u32(p, 0);
+            let index = crate::le::u32(p, 4);
             let Some(target) = self.object(r.h_client, queried) else {
                 return NvStatus(0x57);
             };
@@ -619,7 +619,7 @@ mod tests {
         p[..4].copy_from_slice(&h.to_le_bytes());
         p[4..8].copy_from_slice(&2u32.to_le_bytes());
         assert_eq!(m.control(&mut query, &mut p), NvStatus::OK);
-        assert_eq!(u64::from_le_bytes(p[8..16].try_into().unwrap()), 0x41);
+        assert_eq!(crate::le::u64(&p, 8), 0x41);
         p[4..8].copy_from_slice(&1u32.to_le_bytes());
         p[12..16].fill(0xa5);
         assert_eq!(m.control(&mut query, &mut p), NvStatus::OK);

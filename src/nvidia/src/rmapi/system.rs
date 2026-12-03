@@ -428,7 +428,7 @@ pub fn numa_info(memblock_size: u64, bytes: &mut [u8]) -> i32 {
     if bytes.len() != 0x230 {
         return EINVAL;
     }
-    let num_entries = u32::from_le_bytes(bytes[0x228..0x22c].try_into().unwrap());
+    let num_entries = crate::le::u32(bytes, 0x228);
     if num_entries > 64 {
         return EBUSY;
     }

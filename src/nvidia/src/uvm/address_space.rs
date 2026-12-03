@@ -79,10 +79,10 @@ impl AddressSpaceInfo {
         self.0[offset..offset + 8].copy_from_slice(&value.to_le_bytes());
     }
     pub fn big_page_size(&self) -> u64 {
-        u64::from_le_bytes(self.0[..8].try_into().unwrap())
+        crate::le::u64(&self.0, 0)
     }
     pub fn max_subctx_count(&self) -> u32 {
-        u32::from_le_bytes(self.0[0x20..0x24].try_into().unwrap())
+        crate::le::u32(&self.0, 0x20)
     }
 }
 
@@ -112,11 +112,10 @@ impl Default for Scratch {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 /// getAddressSpaceInfo (`_nv029315rm`).
-#[allow(clippy::too_many_arguments)]
 fn address_space_info(
     api: &mut impl RmApi,
     objects: &mut impl Objects,
@@ -172,7 +171,6 @@ fn address_space_info(
 /// `rm_gpu_ops_dup_address_space` -> `_nv046800rm`: a reference of the session's client
 /// to a user's externally owned VA space. `out` is cleared first and holds whatever was
 /// stored before a failure.
-#[allow(clippy::too_many_arguments)]
 pub fn dup_address_space(
     api: &mut impl RmApi,
     objects: &mut impl Objects,
@@ -257,7 +255,6 @@ pub fn dup_address_space(
 /// `rm_gpu_ops_address_space_create` -> `_nv046771rm`: a VA space of the session's own
 /// (UVM's kernel address space under stock UVM). With a size it is under shared
 /// management; without one RM manages it and fills in base and size.
-#[allow(clippy::too_many_arguments)]
 pub fn address_space_create(
     api: &mut impl RmApi,
     objects: &mut impl Objects,
@@ -308,8 +305,8 @@ pub fn address_space_create(
     if result != status::OK {
         return Ok(Err(result));
     }
-    space.va_base = u64::from_le_bytes(params[0x28..0x30].try_into().unwrap());
-    space.va_size = u64::from_le_bytes(params[8..16].try_into().unwrap());
+    space.va_base = crate::le::u64(&params, 0x28);
+    space.va_size = crate::le::u64(&params, 8);
     let result = match address_space_info(
         api,
         objects,
@@ -378,7 +375,6 @@ fn toggle_channels(
 /// `video_memory` selects the aperture of the root: video memory, or coherent system
 /// memory, where `physical_address` is a CPU physical address the handler registers with
 /// the OS layer.
-#[allow(clippy::too_many_arguments)]
 pub fn set_page_directory(
     api: &mut impl RmApi,
     objects: &mut impl Objects,
@@ -415,7 +411,6 @@ pub fn set_page_directory(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
 fn set_locked(
     api: &mut impl RmApi,
     objects: &mut impl Objects,
@@ -467,7 +462,10 @@ fn set_locked(
                     ))
                 }
             },
-            Err(_) => return Err(Unavailable("VA space vanished during the commit")),
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/uvm/address_space.rs:468", source);
+                return Err(Unavailable("VA space vanished during the commit"));
+            }
         }
     }
     if view.externally_owned {

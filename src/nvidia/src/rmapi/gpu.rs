@@ -2654,7 +2654,7 @@ impl GpuProps {
             return;
         }
         self.inforom_valid = true;
-        let _ = ir.format_image_version(&mut self.inforom_img_version);
+        _ = ir.format_image_version(&mut self.inforom_img_version);
         if let Some(obd) = ir.obd {
             self.inforom_obd_valid = true;
             self.inforom_build_date = obd.build_date;
@@ -2907,10 +2907,10 @@ fn put(params: &mut [u8], offset: usize, value: u32) {
     params[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 fn get(params: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(params[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(params, offset)
 }
 fn quad(params: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(params[offset..offset + 8].try_into().unwrap())
+    crate::le::u64(params, offset)
 }
 /// A byte copy the compiler does not lower to a `memcpy` call: the kernel build of this
 /// crate cannot link one.
@@ -3322,7 +3322,6 @@ pub fn patch_fb_info_v2_gsp_reply(
 
 /// Exact 580.178.04 `_nv048788rm` SHA-1 hardware GPU UUID from silicon fuses
 /// (`0x2125c..0x21274`) + `PMC_BOOT_0 (0x0)` + `PMC_BOOT_42 (0xa00)`.
-#[allow(clippy::too_many_arguments)]
 pub fn compute_gpu_uuid_from_fuses(
     vendor: u32,
     fab: u32,
@@ -4907,7 +4906,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
             if self.os.reserve_page_tables(device.gpu_id, range.base, size) != status::OK {
                 // The original does not give the range back to the address heap: it is
                 // lost until the address space goes.
-                let _ = self.classes.memory.insert(memory::Object {
+                crate::discard::status(self.classes.memory.insert(memory::Object {
                     client: object.client,
                     handle: 0,
                     gpu: device.gpu_id,
@@ -4918,7 +4917,7 @@ impl<const N: usize, A: RmAlloc> Bound<'_, N, A> {
                     },
                     p2p: 0,
                     duped: false,
-                });
+                }));
                 return status::INSUFFICIENT_RESOURCES;
             }
         }
@@ -6019,7 +6018,7 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
                 return status::INVALID_ARGUMENT;
             }
             let count = get(params, 0) as usize;
-            let list_ptr = u64::from_le_bytes(params[8..16].try_into().unwrap());
+            let list_ptr = crate::le::u64(params, 8);
             if count == 0 || list_ptr == 0 {
                 return status::OK;
             }

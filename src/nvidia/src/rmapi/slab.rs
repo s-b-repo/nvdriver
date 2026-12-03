@@ -252,6 +252,23 @@ impl<T, const CAP: usize, A: RmAlloc> Slab<T, CAP, A> {
         let idx = self.alloc_slot()?;
         Some(&mut self.slots.as_mut_slice()[idx])
     }
+
+    /// The entry at `index`, or `None` when the slot is free.
+    /// Indexing a free slot is a caller bug; this makes it explicit instead of
+    /// panicking, matching the panic-free gate.
+    #[inline]
+    pub fn entry(&self, index: usize) -> Option<&T> {
+        self.slots.as_slice().get(index).and_then(Option::as_ref)
+    }
+
+    /// The entry at `index`, or `None` when the slot is free.
+    #[inline]
+    pub fn entry_mut(&mut self, index: usize) -> Option<&mut T> {
+        self.slots
+            .as_mut_slice()
+            .get_mut(index)
+            .and_then(Option::as_mut)
+    }
 }
 
 impl<T, const CAP: usize, A: RmAlloc> Deref for Slab<T, CAP, A> {

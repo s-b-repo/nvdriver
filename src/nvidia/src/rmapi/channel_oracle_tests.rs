@@ -59,7 +59,7 @@ fn number(text: &str) -> u64 {
     u64::from_str_radix(text, 16).unwrap()
 }
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 /// The fixture's state behind both providers.
@@ -837,9 +837,11 @@ fn compare_original_channel() {
                     }
                 }
                 "unset_page_directory" => {
-                    let _ = node
-                        .classes
-                        .set_page_directory(dup_space.0, dup_space.1, None);
+                    crate::discard::status(node.classes.set_page_directory(
+                        dup_space.0,
+                        dup_space.1,
+                        None,
+                    ));
                 }
                 _ => {}
             },

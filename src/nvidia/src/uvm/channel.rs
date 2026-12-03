@@ -42,7 +42,6 @@ pub struct RetainedChannel {
 
 /// `rm_gpu_ops_get_channel_resource_ptes` -> `_nv046811rm`: the PTEs of a context buffer
 /// (a resource descriptor `retain_channel` returned) for the channel's VA space.
-#[allow(clippy::too_many_arguments)]
 pub fn get_channel_resource_ptes(
     objects: &mut impl Objects,
     memory: &mut impl Memory,
@@ -145,7 +144,6 @@ pub struct ChannelInfo {
 
 /// `rm_gpu_ops_bind_channel_resources` -> `_nv046776rm`: promotes the channel's context
 /// buffers into the externally owned VA space via `0x2080012b` (`PROMOTE_CTX`).
-#[allow(clippy::too_many_arguments)]
 pub fn bind_channel_resources(
     api: &mut impl RmApi,
     locks: &mut impl Locks,

@@ -92,7 +92,7 @@ impl<A: RmAlloc> Default for Table<A> {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -318,7 +318,7 @@ impl<A: RmAlloc> Table<A> {
             return status::INVALID_OBJECT;
         };
         // osUserHandleToKernelPtr: the descriptor names an OS event record of the client.
-        let fd = u64::from_le_bytes(params[16..24].try_into().unwrap());
+        let fd = crate::le::u64(params, 16);
         let Some(record) = u32::try_from(fd)
             .ok()
             .and_then(|fd| self.record(request.client, fd))

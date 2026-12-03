@@ -3199,7 +3199,7 @@ fn managed_range_policy_and_migrate_match_uvm_policy_c() {
             0
         );
         let off = ioctl::route_of(cmd).unwrap().status;
-        u32::from_le_bytes(block[off..off + 4].try_into().unwrap())
+        crate::le::u32(block, off)
     }
     let mut mock = Mock::default();
     let mut file = File::<16, 4>::open();
@@ -3292,7 +3292,7 @@ fn managed_policy_tracking_prefetch_and_range_group_migration() {
             0
         );
         let off = ioctl::route_of(cmd).unwrap().status;
-        u32::from_le_bytes(block[off..off + 4].try_into().unwrap())
+        crate::le::u32(block, off)
     }
 
     let mut mock = Mock::default();
@@ -3346,7 +3346,7 @@ fn managed_policy_tracking_prefetch_and_range_group_migration() {
         same_mm: true,
     };
     assert_eq!(file.mmap(&ENV, &mut mock, &vma).unwrap(), 0);
-    let _ = mock.taken();
+    crate::discard::status(mock.taken());
 
     // 1. Set preferred location to GPU A on first 128 KiB, CPU on second 128 KiB -> splits range.
     let mut pref = vec![0u8; 0x28];
@@ -3470,7 +3470,7 @@ fn managed_policy_tracking_prefetch_and_range_group_migration() {
         run(&mut file, &mut mock, ioctl::UVM_CREATE_RANGE_GROUP, &mut rg),
         0
     );
-    let rg_id = u64::from_le_bytes(rg[0..8].try_into().unwrap());
+    let rg_id = crate::le::u64(&rg, 0);
     let mut set_rg = vec![0u8; 0x20];
     put64(&mut set_rg, 0, rg_id);
     put64(&mut set_rg, 8, 0x4000_0000);

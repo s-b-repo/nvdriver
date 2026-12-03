@@ -123,7 +123,7 @@ mod tests {
 
         for i in 0..8u64 {
             let proc_id = (i % 2) as u8;
-            let _ = det.record_fault(proc_id, 5000 + i * 1000, true);
+            crate::discard::status(det.record_fault(proc_id, 5000 + i * 1000, true));
         }
         assert_eq!(
             det.record_fault(1, 20_000, true),

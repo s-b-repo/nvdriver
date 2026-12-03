@@ -355,11 +355,11 @@ pub mod errno {
 }
 
 pub fn get32(block: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(block[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(block, offset)
 }
 
 pub fn get64(block: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(block[offset..offset + 8].try_into().unwrap())
+    crate::le::u64(block, offset)
 }
 
 pub fn put32(block: &mut [u8], offset: usize, value: u32) {
@@ -371,7 +371,7 @@ pub fn put64(block: &mut [u8], offset: usize, value: u64) {
 }
 
 pub fn uuid(block: &[u8], offset: usize) -> [u8; 16] {
-    block[offset..offset + 16].try_into().unwrap()
+    crate::le::array::<16>(block, offset)
 }
 
 /// `UvmGpuMappingAttributes` as the handlers read it.

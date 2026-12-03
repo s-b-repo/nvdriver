@@ -206,11 +206,11 @@ impl Default for Scratch {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 fn quad(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+    crate::le::u64(bytes, offset)
 }
 
 /// Everything one `device_create` works on.
@@ -289,7 +289,10 @@ impl<A: RmApi, O: Objects> Work<'_, A, O> {
         if let Some(index) = rm_device.subdevices.iter().position(|slot| {
             slot.is_some_and(|subdevice| subdevice.instance == device.subdevice_instance)
         }) {
-            let subdevice = rm_device.subdevices[index].as_mut().unwrap();
+            let Some(subdevice) = rm_device.subdevices.get_mut(index).and_then(Option::as_mut)
+            else {
+                return Err(Unavailable("UVM device refers to a released RM subdevice"));
+            };
             subdevice.ref_count += 1;
             device.at.1 = index;
             device.subhandle = subdevice.handle;
@@ -390,7 +393,6 @@ impl<A: RmApi, O: Objects> Work<'_, A, O> {
 
     /// The part ECC and NVLink set-up share: map the interrupt tree, read offset and
     /// mask, allocate the event and enable the notification.
-    #[allow(clippy::too_many_arguments)]
     fn notification_setup(
         &mut self,
         device: &Device,
@@ -625,7 +627,10 @@ impl<A: RmApi, O: Objects> Work<'_, A, O> {
     ) -> Result<NvStatus, Unavailable> {
         let gpu = match self.gpu(device)? {
             Ok(gpu) => gpu,
-            Err(_) => return Ok(status::INVALID_ARGUMENT),
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/uvm/device.rs:631", source);
+                return Ok(status::INVALID_ARGUMENT);
+            }
         };
         device.fb = FbInfo::default();
         if gpu.zero_fb {
@@ -714,7 +719,6 @@ impl<A: RmApi, O: Objects> Work<'_, A, O> {
 }
 
 /// `rm_gpu_ops_device_create` -> `_nv046795rm`.
-#[allow(clippy::too_many_arguments)]
 pub fn device_create(
     api: &mut impl RmApi,
     objects: &mut impl Objects,

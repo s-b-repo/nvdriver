@@ -253,7 +253,7 @@ pub fn enable_replayable_fault_buffer(
     }
     // 1. Ensure disabled before reprogramming base address and size.
     io.write32(FAULT_BUFFER_SIZE, 0)?;
-    let _ = io.read32(FAULT_BUFFER_SIZE)?;
+    crate::discard::status(io.read32(FAULT_BUFFER_SIZE)?);
 
     // 2. Physical coherent volatile sysmem ring base.
     let lo = ((phys_addr as u32) & 0xffff_f000)
@@ -284,7 +284,7 @@ pub fn enable_replayable_fault_buffer(
 pub fn disable_replayable_fault_buffer(io: &mut impl RegisterIo) -> Result<(), NvStatus> {
     io.write32(HUB_INTR_EN_CLEAR, HUB_INTR_REPLAYABLE)?;
     io.write32(FAULT_BUFFER_SIZE, 0)?;
-    let _ = io.read32(FAULT_BUFFER_SIZE)?;
+    crate::discard::status(io.read32(FAULT_BUFFER_SIZE)?);
     Ok(())
 }
 

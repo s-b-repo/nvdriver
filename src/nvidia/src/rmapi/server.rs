@@ -578,7 +578,6 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
 
     /// Inserts a duplicated resource into `(dst_client, dst_parent, *dst_handle)` from
     /// exported metadata (`NV0000_CTRL_CMD_OS_UNIX_IMPORT_OBJECT(S)_FROM_FD`).
-    #[allow(clippy::too_many_arguments)]
     pub fn import_resource(
         &mut self,
         caller: &Caller,
@@ -738,13 +737,16 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
 
     /// `_nv019538rm` (clientGenResourceHandle).
     fn generate_resource_handle(&mut self, slot: usize) -> Result<u32, NvStatus> {
-        let client = self.clients[slot].expect("client slot is live");
+        let Some(client) = self.clients.entry_mut(slot) else {
+            return Err(status::INVALID_STATE);
+        };
+        let client_handle = client.handle;
         let mut generator = client.generator;
         let mut first = None;
         let result = loop {
             let handle = RESOURCE_HANDLE_BASE + generator % RESOURCE_HANDLE_COUNT;
             generator = generator.wrapping_add(1);
-            if !self.object_exists(client.handle, handle) {
+            if !self.object_exists(client_handle, handle) {
                 break Ok(handle);
             }
             match first {
@@ -792,8 +794,12 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
         let Some(client_slot) = self.client_slot(request.root) else {
             return status::INVALID_OBJECT_HANDLE;
         };
-        let client = self.clients[client_slot].expect("client slot is live");
-        if client.owner != caller.owner {
+        let Some(client) = self.clients.entry(client_slot) else {
+            return status::INVALID_STATE;
+        };
+        let owner = client.owner;
+        let generator = client.generator;
+        if owner != caller.owner {
             return status::INVALID_CLIENT;
         }
         // _nv056299rm from here on.
@@ -886,7 +892,9 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
         // Internal allocations of the constructor: handles come from the client's
         // generator (`_nv019538rm`), in the order the constructor asks.
         let generator = core::cell::Cell::new(
-            self.clients[client_slot].map_or(client.generator, |entry| entry.generator),
+            self.clients
+                .entry(client_slot)
+                .map_or(generator, |entry| entry.generator),
         );
         let pending = core::cell::Cell::new([(0u32, 0u32, 0u32); INTERNAL_PER_REQUEST]);
         let count = core::cell::Cell::new(0usize);
@@ -938,7 +946,7 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
             let Some(descriptor) = resources::lookup(*class) else {
                 continue;
             };
-            let _ = self.resources.insert(Resource {
+            crate::discard::status(self.resources.insert(Resource {
                 client: request.root,
                 handle: *handle,
                 parent: *parent,
@@ -948,7 +956,7 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
                 invalidated: false,
                 shared_all: false,
                 shared_pid: 0,
-            });
+            }));
         }
         status::OK
     }
@@ -1050,13 +1058,17 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
         let object = current.object();
         let mut after = None;
         while let Some(child) = self.next_child(current.client, current.handle, after) {
-            let child_res = self.resources[child].expect("slot is live");
+            let Some(child_res) = self.resources.entry(child) else {
+                continue;
+            };
             after = Some((child_res.internal_class, child_res.handle));
             self.update_pending(child, true, objects, depth + 1);
         }
         let mut after = None;
         while let Some(dep) = self.next_dependant(&object, after, objects) {
-            let dep_res = self.resources[dep].expect("slot is live");
+            let Some(dep_res) = self.resources.entry(dep) else {
+                continue;
+            };
             after = Some((dep_res.internal_class, dep_res.handle));
             self.update_pending(dep, true, objects, depth + 1);
         }
@@ -1072,7 +1084,9 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
             None => {
                 let mut after = None;
                 while let Some(child) = self.next_child(client, client, after) {
-                    let resource = self.resources[child].expect("slot is live");
+                    let Some(resource) = self.resources.entry(child) else {
+                        continue;
+                    };
                     after = Some((resource.internal_class, resource.handle));
                     self.update_pending(child, true, objects, 0);
                 }
@@ -1214,12 +1228,14 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
     }
 
     fn free_client<O: Objects>(&mut self, client_slot: usize, objects: &mut O) {
-        let client = self.clients[client_slot].expect("client slot is live");
-        self.build_free_order(client.handle, None, objects);
+        let Some(handle) = self.clients.entry(client_slot).map(|client| client.handle) else {
+            return;
+        };
+        self.build_free_order(handle, None, objects);
         self.destroy_listed(None, objects);
         objects.destruct(&ObjectRef {
-            client: client.handle,
-            handle: client.handle,
+            client: handle,
+            handle,
             parent: 0,
             class: ROOT_CLASS,
             internal_class: CLIENT_CLASS_ID,
@@ -1421,12 +1437,14 @@ impl<const C: usize, const R: usize, A: RmAlloc> Server<C, R, A> {
             client::CMD_QUERY_DRAIN_STATE => client::query_drain_state(system, params),
             client::CMD_WAIT_ATTACH_NODES => client::wait_attach_nodes(system, params),
             client::CMD_SET_INHERITED_SHARE_POLICY => {
-                let slot = self
-                    .client_slot(request.client)
-                    .expect("checked by the plan");
+                let Some(slot) = self.client_slot(request.client) else {
+                    return status::INVALID_CLIENT;
+                };
                 let (left, rest) = self.clients.as_mut_slice().split_at_mut(slot);
                 let (cur, right) = rest.split_at_mut(1);
-                let entry = cur[0].as_mut().expect("client slot is live");
+                let Some(entry) = cur[0].as_mut() else {
+                    return status::INVALID_STATE;
+                };
                 let cur_handle = entry.handle;
                 entry.share.set_inherited(request.client, params, |handle| {
                     handle == cur_handle

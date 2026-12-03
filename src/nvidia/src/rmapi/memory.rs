@@ -89,10 +89,10 @@ const GIB4: u64 = 1 << 32;
 pub const FRAME: u64 = PAGE_64K;
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 fn quad(bytes: &[u8], offset: usize) -> u64 {
-    u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+    crate::le::u64(bytes, offset)
 }
 fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -230,7 +230,7 @@ pub enum Space {
 /// `memmgrDeterminePageSize` for an RM API client on a GV100 (2 MiB pages supported, big
 /// page 64 KiB), with its write-back into the attributes. 0 means no usable page size.
 pub fn page_size(space: Space, size: u64, format: u32, attr: &mut u32, attr2: &mut u32) -> u64 {
-    let _ = format;
+    _ = format;
     let page = match *attr >> 23 & 3 {
         1 => PAGE_4K,
         2 => PAGE_64K,
@@ -1233,7 +1233,7 @@ pub fn virtual_prologue(block: &[u8]) -> Result<(), NvStatus> {
 /// reservation fails it answers INSUFFICIENT_RESOURCES and leaves the range allocated.
 pub fn virtual_reserves(block: &[u8]) -> bool {
     let mut params = Params::read(block);
-    let _ = validate(&mut params);
+    crate::discard::status(validate(&mut params));
     params.flags & (FLAG_LAZY | FLAG_EXTERNALLY_MANAGED) == 0
 }
 

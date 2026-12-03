@@ -369,7 +369,7 @@ impl Engine for RecordingEngine {
     ) -> NvStatus {
         if let Some(rl) = self.scrub_rebuild_runlist {
             self.log.push(format!("scrub {offset:x} {bytes:x}"));
-            let _ = runlists.submit_runlist(self, gpu, rl);
+            crate::discard::status(runlists.submit_runlist(self, gpu, rl));
         }
         self.result("scrub")
     }
@@ -499,7 +499,7 @@ impl OsMemory for TestOs {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 fn put(bytes: &mut [u8], offset: usize, value: u32) {
     bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -2165,7 +2165,7 @@ fn channel_list_and_context_buffer_size() {
     let (result, reply) = world.control(SUBDEVICE, channel::CMD_CTX_BUFFER_SIZE, &params);
     assert_eq!(result, 0);
     assert_eq!(
-        u64::from_le_bytes(reply[8..16].try_into().unwrap()),
+        crate::le::u64(&reply, 8),
         0x1000 + 0x11_2000 + 0xc000 + 0x1_0000 + 0x2_0000 + 0x123
     );
     put(&mut params, 0, TSG);
@@ -3305,7 +3305,7 @@ fn event_class_rules() {
     );
     assert_eq!((result, class, word(&reply, 4)), (0, 0x79, SUBDEVICE));
     // `data` comes back as an opaque non-zero cookie, not the descriptor.
-    let cookie = u64::from_le_bytes(reply[16..24].try_into().unwrap());
+    let cookie = crate::le::u64(&reply, 16);
     assert!(cookie != 0 && cookie != 0x24);
     assert_eq!(&reply[..4], &client.to_le_bytes());
     assert_eq!((word(&reply, 8), word(&reply, 12)), (0x79, graphics));
@@ -3852,7 +3852,7 @@ fn kernel_node_exposure_sequence() {
         (
             word(&top, 40),
             word(&params, 4),
-            u64::from_le_bytes(params[16..24].try_into().unwrap()),
+            crate::le::u64(&params, 16),
         )
     };
     let hev = 0x5c00_0040;
@@ -4642,10 +4642,7 @@ fn register_windows_usermode_and_subdevice_master() {
         );
         assert_eq!(rc, 0);
         assert_eq!(word(&out, 40), 0);
-        assert_eq!(
-            u64::from_le_bytes(out[32..40].try_into().unwrap()),
-            expected_addr
-        );
+        assert_eq!(crate::le::u64(&out, 32), expected_addr);
         assert_eq!((word(&out, 44) >> 23) & 7, 6);
         let mut unmap = [0u8; 0x20];
         put(&mut unmap, 0, client);

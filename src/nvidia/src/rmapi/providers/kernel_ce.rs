@@ -330,8 +330,7 @@ mod tests {
         let fuse = DisplayFuse { jtag: 0xa, fuse: 1 };
         let mut block = [0xa5u8; ENGINES_BYTES];
         assert_eq!(engines(stage(fuse, &mapping), &mut block), status::OK);
-        let word =
-            |index: usize| u32::from_le_bytes(block[4 * index..4 * index + 4].try_into().unwrap());
+        let word = |index: usize| crate::le::u32(&block, 4 * index);
         assert_eq!(word(0), 15);
         assert_eq!(
             (word(1), word(2), word(9), word(10), word(15)),
