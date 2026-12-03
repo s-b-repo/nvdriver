@@ -161,6 +161,9 @@ pub enum Error {
     Gpu,
     Mask,
     Backend(NvStatus),
+    /// Internal invariant violation: a live access token, a selected GR owner or
+    /// an engine slot the published table claims is present went missing.
+    State,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Progress {
@@ -206,7 +209,9 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
         table: &'c Published<'c>,
         mode: Mode,
     ) -> Self {
-        let requested = channel.prepared().mask;
+        // A channel that is not pending recovery requests no work; defaulting to
+        // an empty mask keeps this constructor panic-free.
+        let requested = channel.prepared().map_or(0, |prepared| prepared.mask);
         Self {
             channel,
             backend,
@@ -270,7 +275,9 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
         if variant != RuntimeVariant::PfMonolithic {
             return Err(Error::Unsupported);
         }
-        let prepared = self.channel.prepared();
+        let Some(prepared) = self.channel.prepared() else {
+            return Err(Error::Busy);
+        };
         if prepared.state != super::fault_channels::RecoveryState::Prepared {
             return Err(Error::Busy);
         }
@@ -280,7 +287,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
         {
             return Err(Error::Busy);
         }
-        let gpu = self.channel.prepared().gpu;
+        let gpu = prepared.gpu;
         if self.engines.gpu != gpu || self.table.owner().gpu() != gpu {
             return Err(Error::Gpu);
         }
@@ -295,6 +302,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
                 return Err(Error::Backend(f.status));
             }
         });
+        let access = self.access.as_mut().ok_or(Error::State)?;
         for index in 0..8 {
             let bit = 1u64 << (index + 51);
             if self.progress.requested & bit == 0 {
@@ -303,35 +311,31 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
             self.progress.gr_index = Some(index);
             self.progress.operation_attempted = false;
             self.progress.phase = Phase::SelectGr;
-            self.selected = Some(
-                match self.backend.select_gr(self.access.as_mut().unwrap(), index) {
-                    Ok(outcome) => {
-                        self.progress.select_status[index as usize] = Some(outcome.status);
-                        outcome.owner
-                    }
-                    Err(f) => {
-                        self.progress.select_status[index as usize] = f.executed;
-                        self.selected = f.retained;
-                        return Err(Error::Backend(f.status));
-                    }
-                },
-            );
+            self.selected = Some(match self.backend.select_gr(access, index) {
+                Ok(outcome) => {
+                    self.progress.select_status[index as usize] = Some(outcome.status);
+                    outcome.owner
+                }
+                Err(f) => {
+                    self.progress.select_status[index as usize] = f.executed;
+                    self.selected = f.retained;
+                    return Err(Error::Backend(f.status));
+                }
+            });
+            let selected = self.selected.as_mut().ok_or(Error::State)?;
             self.progress.phase = Phase::GrOperation;
             self.progress.operation_attempted = true;
             self.backend
                 .gr_operation(
-                    self.access.as_mut().unwrap(),
-                    self.selected.as_mut().unwrap(),
+                    access,
+                    selected,
                     self.channel.resources(),
                     self.mode.operation(),
                 )
                 .map_err(Error::Backend)?;
             self.progress.processed |= bit;
             self.progress.phase = Phase::RestoreGr;
-            match self.backend.restore_gr(
-                self.access.as_mut().unwrap(),
-                self.selected.as_mut().unwrap(),
-            ) {
+            match self.backend.restore_gr(access, selected) {
                 Ok(status) => self.progress.restore_status[index as usize] = Some(status),
                 Err(f) => {
                     self.progress.restore_status[index as usize] = f.executed;
@@ -345,11 +349,16 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
             self.progress.engine_index = index;
             self.progress.operation_attempted = false;
             self.progress.phase = Phase::EngineLookup;
-            let engine = self.engines.items[index].as_mut().unwrap();
+            let engine = self
+                .engines
+                .items
+                .get_mut(index)
+                .and_then(|slot| slot.as_mut())
+                .ok_or(Error::State)?;
             let rc = match engine_discovery::translate(
                 self.table.records(),
                 Selector::Column(Column::DESCRIPTOR, engine.descriptor),
-                Column::new(5).unwrap(),
+                Column::new(5).map_err(Error::Backend)?,
             ) {
                 Ok(value) => {
                     engine.lookup_status = Some(NvStatus::OK);
@@ -358,11 +367,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
                 Err(status) => {
                     engine.lookup_status = Some(status);
                     self.backend
-                        .report_engine_lookup(
-                            self.access.as_mut().unwrap(),
-                            engine.descriptor,
-                            status,
-                        )
+                        .report_engine_lookup(access, engine.descriptor, status)
                         .map_err(Error::Backend)?;
                     continue;
                 }
@@ -378,7 +383,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
             self.progress.operation_attempted = true;
             self.backend
                 .engine_operation(
-                    self.access.as_mut().unwrap(),
+                    access,
                     &mut engine.resources,
                     self.channel.resources(),
                     self.mode.operation(),
@@ -391,7 +396,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
         if forbidden != 0 {
             self.progress.phase = Phase::ForbiddenBits;
             self.backend
-                .report_forbidden(self.access.as_mut().unwrap(), forbidden)
+                .report_forbidden(access, forbidden)
                 .map_err(Error::Backend)?;
         }
         if self.progress.remaining & (1 << 6) != 0 {
@@ -399,7 +404,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
             self.progress.operation_attempted = true;
             self.progress.bit6_status = Some(
                 self.backend
-                    .channel_bit6(self.access.as_mut().unwrap(), self.channel.resources())
+                    .channel_bit6(access, self.channel.resources())
                     .map_err(Error::Backend)?,
             );
             self.progress.remaining &= !(1 << 6);
@@ -409,7 +414,7 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
             self.progress.phase = Phase::RemainingReset;
             self.progress.operation_attempted = true;
             self.backend
-                .remaining_engine_reset(self.access.as_mut().unwrap(), &mut self.progress.remaining)
+                .remaining_engine_reset(access, &mut self.progress.remaining)
                 .map_err(Error::Backend)?;
             if self.progress.remaining & !MASK != 0 {
                 return Err(Error::Mask);
@@ -422,15 +427,13 @@ impl<'a, 'c, B: Backend<T, E>, T, E, const N: usize> Execution<'a, 'c, B, T, E, 
                 let mask = 1u64 << bit;
                 if self.progress.unhandled & mask != 0 {
                     self.backend
-                        .report_unhandled(self.access.as_mut().unwrap(), mask)
+                        .report_unhandled(access, mask)
                         .map_err(Error::Backend)?;
                 }
             }
         }
         self.progress.phase = Phase::RestoreAccess;
-        self.backend
-            .leave_access(self.access.as_mut().unwrap())
-            .map_err(Error::Backend)?;
+        self.backend.leave_access(access).map_err(Error::Backend)?;
         self.access = None;
         self.progress.phase = Phase::Issued;
         Ok(Issued {

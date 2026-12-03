@@ -85,7 +85,13 @@ impl<const N: usize> EngineCache<N> {
         }
         let identity = NEXT_OWNER
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| Error::Capacity)?;
+            .map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/mmu/engine_cache.rs:88",
+                    Error::Capacity,
+                    source,
+                )
+            })?;
         Ok(Self {
             owner: Owner { identity, gpu },
             state: State::Empty,
@@ -106,7 +112,13 @@ impl<const N: usize> EngineCache<N> {
         }
         let identity = NEXT_OWNER
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| Error::Capacity)?;
+            .map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/mmu/engine_cache.rs:109",
+                    Error::Capacity,
+                    source,
+                )
+            })?;
         self.owner = Owner { identity, gpu };
         Ok(self.owner)
     }
@@ -344,8 +356,8 @@ mod tests {
         .unwrap();
         assert_eq!(visited, [0xd334df00, 0x793ceb02]);
         for row in expected[..200].as_chunks::<100>().0 {
-            let vector = u32::from_le_bytes(row[28..32].try_into().unwrap());
-            let engine = Engine::new(u16::from_le_bytes(row[32..34].try_into().unwrap())).unwrap();
+            let vector = crate::le::u32(row, 28);
+            let engine = Engine::new(crate::le::u16(row, 32)).unwrap();
             let mask = 1u32 << vector;
             assert!(routes.decode(mask).contains(engine));
             let mut engine_only = Engines::default();
@@ -360,7 +372,7 @@ mod tests {
             Ok((descriptor == 0xd334df00).then_some(0x793ceb02))
         })
         .unwrap();
-        let mapped = u32::from_le_bytes(expected[128..132].try_into().unwrap());
+        let mapped = crate::le::u32(expected, 128);
         assert!(routes
             .decode(1 << mapped)
             .contains(Engine::new(0x54).unwrap()));
@@ -391,7 +403,7 @@ mod tests {
                 .iter()
                 .zip(expected.as_chunks::<100>().0)
             {
-                let count = u32::from_le_bytes(expected[80..84].try_into().unwrap()) as usize;
+                let count = crate::le::u32(expected, 80) as usize;
                 assert_eq!(&actual[..64], &expected[..64]);
                 assert_eq!(&actual[64..64 + count * 4], &expected[64..64 + count * 4]);
                 assert_eq!(&actual[72..72 + count * 4], &expected[72..72 + count * 4]);
@@ -541,7 +553,7 @@ mod tests {
         assert_eq!(view.records().len() * 100, expected.len());
         for (record, expected) in view.records().iter().zip(expected.as_chunks::<100>().0) {
             let actual = record.to_bytes();
-            let count = u32::from_le_bytes(expected[80..84].try_into().unwrap()) as usize;
+            let count = crate::le::u32(expected, 80) as usize;
             assert_eq!(&actual[..64], &expected[..64]);
             assert_eq!(&actual[64..64 + count * 4], &expected[64..64 + count * 4]);
             assert_eq!(&actual[72..72 + count * 4], &expected[72..72 + count * 4]);

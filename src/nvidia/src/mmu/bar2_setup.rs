@@ -497,7 +497,13 @@ fn mapped_entry(page: u64) -> Result<u64, Error> {
         },
         K4,
     )
-    .map_err(|_| Error::Address)
+    .map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/mmu/bar2_setup.rs:449",
+            Error::Address,
+            source,
+        )
+    })
 }
 
 /// The accessor 039504: a word inside the current 1 MiB window is accessed in
@@ -571,7 +577,13 @@ pub fn setup_gpu_va_space<I: Io>(
             big_page_64k: true,
         },
     )
-    .map_err(|_| Error::Address)?;
+    .map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/mmu/bar2_setup.rs:523",
+            Error::Address,
+            source,
+        )
+    })?;
     let block = plan.instance_block();
     pramin_write(
         io,
@@ -626,7 +638,13 @@ fn bind<I: Io>(io: &mut I, plan: &Plan) -> Result<(), Error> {
             aperture: ramin::Aperture::Video,
         }),
     )
-    .map_err(|_| Error::Address)?;
+    .map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/mmu/bar2_setup.rs:578",
+            Error::Address,
+            source,
+        )
+    })?;
     io.write32(BAR2_BLOCK, value).map_err(Error::Register)?;
     io.write_combine_flush();
     io.timeout_start(Wait::Bind);

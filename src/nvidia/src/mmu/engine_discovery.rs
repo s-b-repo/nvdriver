@@ -254,7 +254,13 @@ impl Chain {
             return Err(Error::MalformedChain);
         }
         let (_, mmu_fault_id) = decode_device_data(raw)?;
-        let rm_type = rm_engine_type(descriptor).map_err(|_| Error::RmType)?;
+        let rm_type = rm_engine_type(descriptor).map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/mmu/engine_discovery.rs:257",
+                Error::RmType,
+                source,
+            )
+        })?;
         let runlist = ((enumeration >> 21) & 15) as u8;
         Ok(Some(HardwareEngine {
             descriptor,
@@ -287,7 +293,7 @@ impl Iterator for Engines<'_> {
                 1 => self.chain.data = Some(raw),
                 2 => self.chain.enumeration = Some(raw),
                 3 => self.chain.device_type = Some((raw >> 2) & 0x1fffffff),
-                _ => unreachable!(),
+                _ => continue,
             }
             if raw & 0x80000000 == 0 {
                 let chain = self.chain;
@@ -524,7 +530,13 @@ pub fn engine_pbdmas(records: &[EngineRecord], selector: Selector) -> Result<&[u
     if matches!(selector, Selector::Pbdma(_)) {
         return Err(NvStatus::NOT_SUPPORTED);
     }
-    let record = locate(records, selector).map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    let record = locate(records, selector).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/mmu/engine_discovery.rs:527",
+            NvStatus::INVALID_ARGUMENT,
+            source,
+        )
+    })?;
     Ok(records[record].pbdmas())
 }
 

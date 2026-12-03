@@ -57,7 +57,7 @@ pub fn read_initial(
     if image[0] != 1 || image[slot..slot + 8] != [0; 8] {
         return Err(NvStatus(0x40));
     }
-    let _hash = element_hash(key);
+    _ = element_hash(key);
     Ok(RegistryRead {
         status: NvStatus::NOT_SUPPORTED,
         value: 0,

@@ -500,7 +500,6 @@ impl VfPciInfoTable {
     /// - `RemoveVfMdevInfo (2)`: clears `is_mdev_attached` only; returns `0x4a` if not found.
     /// - `GetVfInfo (3)`: copies all 64 entries into `out_entries`; returns `0x1f` if `out_entries`
     ///   is `None`.
-    #[allow(clippy::too_many_arguments)]
     pub fn process(
         &mut self,
         gpu_id: u32,

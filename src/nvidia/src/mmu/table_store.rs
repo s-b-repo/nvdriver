@@ -479,7 +479,13 @@ impl<B: CpuAccessBackend, const N: usize> TableStore<B, N> {
         if self.owner == 0 {
             self.owner = NEXT_TREE
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-                .map_err(|_| Error::Capacity)?;
+                .map_err(|source| {
+                    crate::note::translated(
+                        "src/nvidia/src/mmu/table_store.rs:481",
+                        Error::Capacity,
+                        source,
+                    )
+                })?;
         }
         *target = Some(TablePins {
             owner: self.owner,
@@ -515,11 +521,13 @@ impl<B: CpuAccessBackend, const N: usize> TableStore<B, N> {
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
             {
                 Ok(v) => v,
-                Err(_) => {
+                Err(source) => {
+                    crate::note::dropped("src/nvidia/src/mmu/table_store.rs:523", source);
+                    {}
                     return Err(PinFailure {
                         error: Error::Capacity,
                         pins,
-                    })
+                    });
                 }
             };
         }
@@ -564,7 +572,6 @@ impl<B: CpuAccessBackend, const N: usize> TableStore<B, N> {
     }
     // no_std/no allocator: returning the owner preserves every backing token
     // after fallible cleanup. Boxing would require an unavailable heap runtime.
-    #[allow(clippy::result_large_err)]
     pub fn shutdown(self) -> Result<B, ShutdownFailure<Self>> {
         if self.state == State::Frozen {
             return Err(ShutdownFailure {

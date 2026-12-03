@@ -325,7 +325,7 @@ impl<const N: usize> ShareTable<N> {
                     })
                 })
                 .ok_or(NvStatus(0x57))?;
-            let target_share = self.entries[target].unwrap();
+            let target_share = self.entries[target].ok_or(NvStatus(0x57))?;
             if target_share.vaspace.is_none() && !target_share.concrete_root() {
                 return Err(NvStatus::INVALID_ARGUMENT);
             }
@@ -333,7 +333,7 @@ impl<const N: usize> ShareTable<N> {
             services.retain(token)?;
             token
         };
-        self.entries[slot].as_mut().unwrap().vaspace = Some(token);
+        self.entries[slot].as_mut().ok_or(NvStatus(0x57))?.vaspace = Some(token);
         Ok(token)
     }
     pub fn remove<S: VaspaceServices>(
@@ -347,7 +347,7 @@ impl<const N: usize> ShareTable<N> {
             .iter()
             .position(|s| s.is_some_and(|s| s.root == root && s.device == device))
             .ok_or(NvStatus(0x57))?;
-        if let Some(token) = self.entries[slot].unwrap().vaspace {
+        if let Some(token) = self.entries[slot].ok_or(NvStatus(0x57))?.vaspace {
             services.release(token)?;
         }
         self.entries[slot] = None;

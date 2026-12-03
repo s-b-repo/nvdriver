@@ -68,9 +68,9 @@ impl GpuProperties {
             return Err(Error::State);
         }
         Ok(Self {
-            optimize: u32::from_le_bytes(
-                image[0x5318..0x531c].try_into().map_err(|_| Error::State)?,
-            ),
+            optimize: u32::from_le_bytes(image[0x5318..0x531c].try_into().map_err(|source| {
+                crate::note::translated("src/nvidia/src/mmu/init.rs:72", Error::State, source)
+            })?),
             emulation: image[0x90e] != 0,
             gpu4de2: image[0x4de2] != 0,
             platform54: Some(platform54),

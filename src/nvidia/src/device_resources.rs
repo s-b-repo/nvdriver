@@ -36,8 +36,8 @@ impl DeviceParams {
         if bytes.len() != 56 {
             return Err(NvStatus::INVALID_ARGUMENT);
         }
-        let u32_at = |n| u32::from_le_bytes(bytes[n..n + 4].try_into().unwrap());
-        let u64_at = |n| u64::from_le_bytes(bytes[n..n + 8].try_into().unwrap());
+        let u32_at = |n| crate::le::u32(bytes, n);
+        let u64_at = |n| crate::le::u64(bytes, n);
         let mut p = Self {
             instance: u32_at(0),
             client_share: u32_at(4),
@@ -214,7 +214,7 @@ impl<P: DeviceProvider, const N: usize> ResourceBackend for DeviceResources<P, N
             let device = self.record(parent).ok_or(INVALID_STATE)?;
             let instance = match bytes.len() {
                 0 => 0,
-                4 => u32::from_le_bytes(bytes.try_into().unwrap()),
+                4 => crate::le::u32(bytes, 0),
                 _ => return Err(NvStatus::INVALID_ARGUMENT),
             };
             let gpu = self.provider.select_subdevice(device.token, instance)?;

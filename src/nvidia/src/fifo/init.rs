@@ -45,8 +45,12 @@ pub fn initialize_bif_fifo(
     io: &mut impl RegisterIo,
     config: &mut impl PciConfig,
 ) -> Result<(), NvStatus> {
-    let low = config.read32(0x14).map_err(|_| NvStatus(0x52))?;
-    let high = config.read32(0x18).map_err(|_| NvStatus(0x52))?;
+    let low = config.read32(0x14).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/fifo/init.rs:48", NvStatus(0x52), source)
+    })?;
+    let high = config.read32(0x18).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/fifo/init.rs:49", NvStatus(0x52), source)
+    })?;
     io.write32(0x12d0, (low >> 26) | ((high & 0xff) << 6))
 }
 /// Actual GV100 GPU210→218031092 accesses PCI config through BAR0's shadow.

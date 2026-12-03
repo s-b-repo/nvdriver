@@ -254,7 +254,7 @@ impl<'a, B: Pool> Tree<'a, B> {
             }
             Err(error) => {
                 self.state = State::RecoveryRequired;
-                let _ = self.recover();
+                crate::discard::status(self.recover());
                 Err(error)
             }
         }
@@ -372,7 +372,7 @@ impl<'a, B: Pool> Tree<'a, B> {
             }
             Err(error) => {
                 self.state = State::RecoveryRequired;
-                let _ = self.recover();
+                crate::discard::status(self.recover());
                 Err(error)
             }
         }

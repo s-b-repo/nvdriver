@@ -264,7 +264,6 @@ pub struct FirmwarePolicy {
 /// early OS-unsupported return (caller state must remain unchanged).
 /// force_disable and grid_override are externally recovered later wrapper predicates;
 /// they are not invented virtual hardware discovery.
-#[allow(clippy::too_many_arguments)]
 pub fn firmware_policy(
     os_supported: bool,
     boot42: u32,

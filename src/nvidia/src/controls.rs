@@ -23,7 +23,7 @@ impl TriState {
     }
 }
 fn u32_at(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 /// Caller supplies independently initialized GPU policy state; no constant success fallback.
 pub fn fill_policy_query(bytes: &mut [u8], values: &[TriState; 41]) -> NvStatus {

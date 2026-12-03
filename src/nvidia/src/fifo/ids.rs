@@ -55,7 +55,9 @@ impl Registry {
         }
         let namespace = NEXT_NAMESPACE
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| Error::Capacity)?;
+            .map_err(|source| {
+                crate::note::translated("src/nvidia/src/fifo/ids.rs:58", Error::Capacity, source)
+            })?;
         self.namespace = namespace;
         self.next_serial = 1;
         self.groups = groups;

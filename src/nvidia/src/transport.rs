@@ -5,7 +5,8 @@
 //! Backend callbacks must enforce client/object ownership and command permissions.
 use crate::resources;
 use nv_rs_abi::{
-    NvStatus, RmAlloc, RmControl, RmFree, Wire, RM_ALLOC_IOCTL, RM_CONTROL_IOCTL, RM_FREE_IOCTL,
+    NvStatus, RmAlloc, RmControl, RmFree, Wire, WireError, RM_ALLOC_IOCTL, RM_CONTROL_IOCTL,
+    RM_FREE_IOCTL,
 };
 
 pub const RM_ALLOC_LEGACY_IOCTL: u32 = 0xc020462b;
@@ -13,7 +14,7 @@ pub const RM_ALLOC_LEGACY_IOCTL: u32 = 0xc020462b;
 /// not a native/compat distinction. Both are used unchanged on i386/x86_64.
 pub fn decode_alloc(top: &[u8]) -> Result<RmAlloc, TransportError> {
     if top.len() == 48 {
-        return Ok(RmAlloc::decode(top).expect("fixed length"));
+        return Ok(RmAlloc::decode(top)?);
     }
     if top.len() != 32 {
         return Err(TransportError::TopLength {
@@ -25,7 +26,7 @@ pub fn decode_alloc(top: &[u8]) -> Result<RmAlloc, TransportError> {
     expanded[..24].copy_from_slice(&top[..24]);
     expanded[32..36].copy_from_slice(&top[24..28]);
     expanded[40..44].copy_from_slice(&top[28..32]);
-    Ok(RmAlloc::decode(&expanded).expect("fixed length"))
+    Ok(RmAlloc::decode(&expanded)?)
 }
 pub trait RmBackend {
     /// Read-only validation before the OS adapter follows nested user pointers.
@@ -46,6 +47,13 @@ pub enum TransportError {
     UnexpectedNested,
     PointerOverflow,
 }
+impl From<WireError> for TransportError {
+    fn from(value: WireError) -> Self {
+        match value {
+            WireError::Length { expected, actual } => Self::TopLength { expected, actual },
+        }
+    }
+}
 fn top_length(top: &[u8], expected: usize) -> Result<(), TransportError> {
     if top.len() != expected {
         Err(TransportError::TopLength {
@@ -61,7 +69,13 @@ fn parameters(
     expected: usize,
     nested: Option<&mut [u8]>,
 ) -> Result<&mut [u8], TransportError> {
-    let length = u64::try_from(expected).map_err(|_| TransportError::PointerOverflow)?;
+    let length = u64::try_from(expected).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/transport.rs:72",
+            TransportError::PointerOverflow,
+            source,
+        )
+    })?;
     if expected != 0 && pointer.checked_add(length).is_none() {
         return Err(TransportError::PointerOverflow);
     }
@@ -98,7 +112,7 @@ pub fn preflight_control<B: RmBackend>(
     backend: &mut B,
 ) -> Result<bool, TransportError> {
     top_length(top, RmControl::SIZE)?;
-    let args = RmControl::decode(top).expect("length checked");
+    let args = RmControl::decode(top)?;
     let status = if is_null_control(args.cmd) {
         Some(NvStatus::OK)
     } else {
@@ -123,7 +137,7 @@ pub fn dispatch<B: RmBackend>(
     match request {
         RM_CONTROL_IOCTL => {
             top_length(top, RmControl::SIZE)?;
-            let mut args = RmControl::decode(top).expect("length checked");
+            let mut args = RmControl::decode(top)?;
             let status = if is_null_control(args.cmd) {
                 NvStatus::OK
             } else if let Some(status) = control_flags_status(args.cmd, args.flags) {
@@ -137,13 +151,13 @@ pub fn dispatch<B: RmBackend>(
                 backend.control(&mut args, params)
             };
             args.status = status.0;
-            args.encode(top).expect("length checked");
+            args.encode(top)?;
             Ok(status)
         }
         RM_ALLOC_IOCTL | RM_ALLOC_LEGACY_IOCTL => {
             let legacy = request == RM_ALLOC_LEGACY_IOCTL;
             top_length(top, if legacy { 32 } else { 48 })?;
-            let mut args = decode_alloc(top).expect("length checked");
+            let mut args = decode_alloc(top)?;
             // Linux escape.c forces all userspace root classes to ROOT_CLIENT.
             if matches!(args.class, 0 | 1 | 0x41) {
                 args.class = 0x41;
@@ -162,7 +176,7 @@ pub fn dispatch<B: RmBackend>(
             args.status = status.0;
             // NVOS64 has four trailing padding bytes. Do not overwrite them.
             let mut encoded = [0u8; 48];
-            args.encode(&mut encoded).expect("fixed buffer");
+            args.encode(&mut encoded)?;
             if legacy {
                 top[..24].copy_from_slice(&encoded[..24]);
                 top[24..28].copy_from_slice(&encoded[32..36]);
@@ -177,10 +191,10 @@ pub fn dispatch<B: RmBackend>(
             if nested.is_some_and(|bytes| !bytes.is_empty()) {
                 return Err(TransportError::UnexpectedNested);
             }
-            let mut args = RmFree::decode(top).expect("length checked");
+            let mut args = RmFree::decode(top)?;
             let status = backend.free(&mut args);
             args.status = status.0;
-            args.encode(top).expect("length checked");
+            args.encode(top)?;
             Ok(status)
         }
         _ => Err(TransportError::UnsupportedRequest),
@@ -384,8 +398,8 @@ mod tests {
             dispatch(RM_ALLOC_LEGACY_IOCTL, &mut top, Some(&mut params), &mut b),
             Ok(NvStatus(0x57))
         );
-        assert_eq!(u32::from_le_bytes(top[8..12].try_into().unwrap()), 0x1234);
-        assert_eq!(u32::from_le_bytes(top[28..32].try_into().unwrap()), 0x57);
+        assert_eq!(crate::le::u32(&top, 8), 0x1234);
+        assert_eq!(crate::le::u32(&top, 28), 0x57);
         assert_eq!(params[0], 7);
         assert_eq!(b.calls, 1);
         assert_eq!(decode_alloc(&top).unwrap().rights, 0);

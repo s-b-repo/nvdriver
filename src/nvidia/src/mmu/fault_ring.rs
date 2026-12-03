@@ -278,9 +278,7 @@ impl<B: Backing, const N: usize> Ring<B, N> {
             self.head = (self.head + 1) % N;
             self.count -= 1;
             self.failed = Some(packet);
-            deferred
-                .handle(self.failed.as_ref().unwrap())
-                .map_err(Error::Backend)?;
+            deferred.handle(&packet).map_err(Error::Backend)?;
             self.failed = None;
             self.notified_work = true;
         }

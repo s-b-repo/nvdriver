@@ -133,7 +133,13 @@ impl<const E: usize, const F: usize> EventTable<E, F> {
         if self.owner == 0 {
             self.owner = NEXT_NAMESPACE
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-                .map_err(|_| EventError::Capacity)?;
+                .map_err(|source| {
+                    crate::note::translated(
+                        "src/nvidia/src/events.rs:136",
+                        EventError::Capacity,
+                        source,
+                    )
+                })?;
         }
         let i = self
             .files

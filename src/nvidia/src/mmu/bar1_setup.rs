@@ -1077,7 +1077,6 @@ impl Space {
 
     /// A table of 64 KiB pages for `slot`: the piece, the directory entry
     /// and, when `sparse`, sparse entries for the groups outside the range.
-    #[allow(clippy::too_many_arguments)]
     fn big_table<I: Io>(
         &mut self,
         io: &mut I,

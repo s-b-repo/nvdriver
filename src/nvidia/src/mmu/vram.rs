@@ -375,7 +375,13 @@ impl<'a, const N: usize> Heap<'a, N> {
         }
         let owner = NonZeroU64::new(
             NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-                .map_err(|_| Error::Capacity)?,
+                .map_err(|source| {
+                    crate::note::translated(
+                        "src/nvidia/src/mmu/vram.rs:170",
+                        Error::Capacity,
+                        source,
+                    )
+                })?,
         )
         .ok_or(Error::Capacity)?;
         Ok(Self {
@@ -443,7 +449,13 @@ impl<'a, const N: usize> Heap<'a, N> {
             if next == at {
                 let generation = NEXT_ALLOCATION
                     .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-                    .map_err(|_| Error::Capacity)?;
+                    .map_err(|source| {
+                        crate::note::translated(
+                            "src/nvidia/src/mmu/vram.rs:238",
+                            Error::Capacity,
+                            source,
+                        )
+                    })?;
                 self.records[slot].record = Some(Record {
                     generation,
                     range: candidate,

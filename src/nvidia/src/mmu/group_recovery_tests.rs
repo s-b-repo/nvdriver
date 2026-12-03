@@ -75,7 +75,7 @@ impl Services<u32, u32, u32> for Io {
     fn submit(&mut self, g: &mut u32, message: &Message) -> Result<NvStatus, NvStatus> {
         self.events.push(Event::Submit(
             *g,
-            u16::from_le_bytes(message.bytes[..2].try_into().unwrap()),
+            crate::le::u16(&message.bytes, 0),
             message.bytes[4],
             message.completion,
         ));

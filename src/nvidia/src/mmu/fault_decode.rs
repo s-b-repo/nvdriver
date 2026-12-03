@@ -203,8 +203,15 @@ impl<A: Actions> Deferred for SelectedDeferred<A> {
             exception: None,
             service_error: None,
         };
-        let parsed = Parsed::decode(packet, self.policy, RuntimeVariant::PfMonolithic)
-            .map_err(|_| NvStatus(0x25))?;
+        let parsed = Parsed::decode(packet, self.policy, RuntimeVariant::PfMonolithic).map_err(
+            |source| {
+                crate::note::mapped(
+                    "src/nvidia/src/mmu/fault_decode.rs:207",
+                    NvStatus(0x25),
+                    source,
+                )
+            },
+        )?;
         let exception = parsed.exception();
         self.progress.parsed = Some(parsed);
         self.progress.exception = Some(exception);

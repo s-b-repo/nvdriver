@@ -122,7 +122,7 @@ fn actual_resource_owner_and_exception_remain_retained_after_prepared_failure() 
                 RuntimeVariant::PfMonolithic,
             )
             .unwrap();
-        let prepared = *recovery.prepared();
+        let prepared = *recovery.prepared().expect("pending recovery");
         assert_ne!(prepared.mask & (1 << 6), 0);
         assert_ne!(prepared.mask & (1 << 22), 0);
         assert_ne!(prepared.mask & (1 << prepared.rc_engine), 0);
@@ -259,8 +259,11 @@ fn owned_gr_recording_stage_is_exactly_once_and_does_not_complete_reset() {
                 .fault_type,
             parsed.fault_type
         );
-        assert!(recovery.prepared().gr_recorded);
-        assert_eq!(recovery.prepared().state, RecoveryState::Prepared);
+        assert!(recovery.prepared().expect("pending recovery").gr_recorded);
+        assert_eq!(
+            recovery.prepared().expect("pending recovery").state,
+            RecoveryState::Prepared
+        );
     }
     assert!(matches!(registry.remove(token), Err(Error::Busy)));
 }
@@ -306,9 +309,9 @@ fn missing_or_foreign_unicast_context_fails_with_owned_channel_still_retained() 
                     Error::Original(NvStatus(0x57))
                 })
             );
-            assert!(!recovery.prepared().gr_recorded);
+            assert!(!recovery.prepared().expect("pending recovery").gr_recorded);
             assert!(matches!(
-                recovery.prepared().state,
+                recovery.prepared().unwrap().state,
                 RecoveryState::Failed(_)
             ));
             assert_eq!(recovery.resources().channel, 11);

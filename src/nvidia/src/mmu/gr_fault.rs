@@ -32,21 +32,21 @@ pub struct History {
 }
 impl History {
     pub fn from_bytes(bytes: &[u8; 80]) -> Result<Self, NvStatus> {
-        let head = u32::from_le_bytes(bytes[72..76].try_into().unwrap());
-        let tail = u32::from_le_bytes(bytes[76..80].try_into().unwrap());
+        let head = crate::le::u32(bytes, 72);
+        let tail = crate::le::u32(bytes, 76);
         if head >= 4 || tail >= 4 || bytes[0] > 1 {
             return Err(NvStatus::INVALID_ARGUMENT);
         }
         let mut entries = [Entry::default(); 4];
         for (i, e) in entries.iter_mut().enumerate() {
             let at = 8 + i * 16;
-            e.address = u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
-            e.fault_type = u32::from_le_bytes(bytes[at + 8..at + 12].try_into().unwrap());
-            e.access_type = u32::from_le_bytes(bytes[at + 12..at + 16].try_into().unwrap());
+            e.address = crate::le::u64(bytes, at);
+            e.fault_type = crate::le::u32(bytes, at + 8);
+            e.access_type = crate::le::u32(bytes, at + 12);
         }
         Ok(Self {
             valid: bytes[0] != 0,
-            info: u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
+            info: crate::le::u32(bytes, 4),
             entries,
             head: head as u8,
             tail: tail as u8,

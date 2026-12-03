@@ -128,7 +128,13 @@ impl<T, const N: usize> Channels<T, N> {
         }
         let owner = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |v| v.checked_add(1))
-            .map_err(|_| Error::Capacity)?;
+            .map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/mmu/fault_channels.rs:131",
+                    Error::Capacity,
+                    source,
+                )
+            })?;
         Ok(Self {
             gpu,
             owner,
@@ -210,7 +216,10 @@ impl<T, const N: usize> Channels<T, N> {
         if self.channel_mut(token)?.recovery.is_some() {
             return Err(Error::Busy);
         }
-        Ok(self.slots[token.slot].take().unwrap().resources)
+        let Some(slot) = self.slots.get_mut(token.slot).and_then(|slot| slot.take()) else {
+            return Err(Error::Token);
+        };
+        Ok(slot.resources)
     }
     /// The mask must be the actual selected RC HAL result. The engine-cache view
     /// must belong to this GPU; cross-GPU masks/caches are never silently reused.
@@ -248,7 +257,7 @@ impl<T, const N: usize> Channels<T, N> {
         let rc_engine = engine_discovery::translate(
             engines.records(),
             Selector::Column(Column::DESCRIPTOR, descriptor),
-            Column::new(5).unwrap(),
+            Column::new(5).map_err(Error::Original)?,
         )
         .map_err(Error::Original)?
         .value;
@@ -274,14 +283,17 @@ pub struct Recovery<'a, T> {
     channel: &'a mut Channel<T>,
 }
 impl<T> Recovery<'_, T> {
-    pub fn prepared(&self) -> &Prepared {
-        self.channel.recovery.as_ref().unwrap()
+    /// `None` when the channel is no longer pending recovery.
+    pub fn prepared(&self) -> Option<&Prepared> {
+        self.channel.recovery.as_ref()
     }
     pub fn resources(&mut self) -> &mut T {
         &mut self.channel.resources
     }
     pub fn fail(&mut self, status: NvStatus) {
-        self.channel.recovery.as_mut().unwrap().state = RecoveryState::Failed(status);
+        if let Some(recovery) = self.channel.recovery.as_mut() {
+            recovery.state = RecoveryState::Failed(status);
+        }
     }
 }
 impl<R, G> Recovery<'_, super::gr_fault::Runtime<R, G>> {
@@ -290,7 +302,9 @@ impl<R, G> Recovery<'_, super::gr_fault::Runtime<R, G>> {
     /// stays attached to the pending channel; re-entry never appends twice.
     pub fn record_gr_context(&mut self) -> Result<super::gr_fault::Disposition, Error> {
         use super::gr_fault::Disposition;
-        let prepared = *self.prepared();
+        let Some(prepared) = self.prepared().copied() else {
+            return Err(Error::Original(NvStatus(0x57)));
+        };
         if prepared.state != RecoveryState::Prepared || prepared.gr_recorded {
             return Err(Error::Busy);
         }
@@ -309,7 +323,10 @@ impl<R, G> Recovery<'_, super::gr_fault::Runtime<R, G>> {
             return Err(Error::Gpu);
         }
         context.record(&prepared.parsed);
-        self.channel.recovery.as_mut().unwrap().gr_recorded = true;
+        let Some(recovery) = self.channel.recovery.as_mut() else {
+            return Err(Error::Original(NvStatus(0x57)));
+        };
+        recovery.gr_recorded = true;
         Ok(Disposition::Recorded)
     }
 }

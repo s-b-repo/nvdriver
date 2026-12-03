@@ -58,7 +58,9 @@ pub fn encode_tlb_invalidate_all(
         0
     } else {
         usize::try_from(hshub_gpu_membars)
-            .map_err(|_| Error::Overflow)?
+            .map_err(|source| {
+                crate::note::translated("src/nvidia/src/mmu/gv100.rs:61", Error::Overflow, source)
+            })?
             .checked_add(1)
             .ok_or(Error::Overflow)?
     };
@@ -332,7 +334,7 @@ mod tests {
         let r = SetPageDirectory::for_all_channels(0x12345000, 4, false, 7, 2, 19).unwrap();
         let mut bytes = [0; 32];
         r.encode(&mut bytes).unwrap();
-        assert_eq!(u32::from_le_bytes(bytes[12..16].try_into().unwrap()), 9);
+        assert_eq!(crate::le::u32(&bytes, 12), 9);
         assert_eq!(&bytes[20..24], &0u32.to_le_bytes());
         assert_eq!(&bytes[24..28], &3u32.to_le_bytes());
         assert_eq!(&bytes[28..32], &19u32.to_le_bytes());

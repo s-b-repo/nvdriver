@@ -9,15 +9,19 @@ use nv_rs_abi::NvStatus;
 pub struct Params(pub [u8; 128]);
 impl Params {
     pub fn decode(bytes: &[u8]) -> Result<Self, NvStatus> {
-        Ok(Self(
-            bytes.try_into().map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-        ))
+        Ok(Self(bytes.try_into().map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/system_memory.rs:13",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        })?))
     }
     pub fn u32_at(&self, offset: usize) -> u32 {
-        u32::from_le_bytes(self.0[offset..offset + 4].try_into().unwrap())
+        crate::le::u32(&self.0, offset)
     }
     pub fn u64_at(&self, offset: usize) -> u64 {
-        u64::from_le_bytes(self.0[offset..offset + 8].try_into().unwrap())
+        crate::le::u64(&self.0, offset)
     }
     fn put32(&mut self, offset: usize, value: u32) {
         self.0[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
@@ -292,9 +296,11 @@ impl<B: Backend, const N: usize> SystemMemory<B, N> {
             .iter()
             .position(|d| d.is_some_and(|d| d.root == root && d.object == object))
             .ok_or(NvStatus(0x57))?;
-        self.dma
-            .free(self.descriptors[slot].unwrap().dma)
-            .map_err(status)?;
+        let Some(descriptor) = self.descriptors.get_mut(slot).and_then(Option::as_mut) else {
+            return Err(NvStatus(0x57));
+        };
+        let dma = descriptor.dma;
+        self.dma.free(dma).map_err(status)?;
         self.descriptors[slot] = None;
         Ok(())
     }
