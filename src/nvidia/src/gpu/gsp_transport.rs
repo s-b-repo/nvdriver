@@ -153,7 +153,6 @@ pub fn read_ring_pages(
 
 /// Packs an outbound RPC request into `cmdq_ring`, rings `NV_PGSP_QUEUE_HEAD(queue_id)`,
 /// and advances `indices.tx_head`, `indices.next_seq`, and `indices.phase`.
-#[allow(clippy::too_many_arguments)]
 pub fn send_rpc(
     io: &mut impl RegisterIo,
     indices: &mut RingIndices,
@@ -172,8 +171,13 @@ pub fn send_rpc(
     }
     let seq = indices.next_seq;
     let rpc = RpcHeader::request(function, payload.len() as u32, seq, gfid);
-    let (total_len, elem_count) =
-        pack_message(scratch, seq, &rpc, payload).map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    let (total_len, elem_count) = pack_message(scratch, seq, &rpc, payload).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:162",
+            NvStatus::INVALID_ARGUMENT,
+            source,
+        )
+    })?;
     if indices.tx_free_pages(cmdq_tail) < elem_count {
         return Err(NvStatus(0x1a)); // NV_ERR_INSUFFICIENT_RESOURCES
     }
@@ -183,7 +187,13 @@ pub fn send_rpc(
         indices.tx_head,
         &scratch[..total_len],
     )
-    .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    .map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:172",
+            NvStatus::INVALID_ARGUMENT,
+            source,
+        )
+    })?;
     // The device must see the new command pages before the producer index
     // publishes them. A host without a DMA backing keeps the no-op default.
     io.publish_cmdq(cmdq_ring)?;
@@ -221,8 +231,15 @@ pub fn recv_rpc(
     // the device-written pages into the CPU ring before decoding them.
     io.refresh_msgq(msgq_ring)?;
     // Read first page to inspect `elem_count` at +0x28.
-    read_ring_pages(msgq_ring, indices.ring_pages, indices.rx_tail, 1, scratch)
-        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    read_ring_pages(msgq_ring, indices.ring_pages, indices.rx_tail, 1, scratch).map_err(
+        |source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:208",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        },
+    )?;
     let elem_count =
         u32::from_le_bytes([scratch[0x28], scratch[0x29], scratch[0x2a], scratch[0x2b]]);
     if elem_count == 0 || elem_count > pending {
@@ -236,11 +253,22 @@ pub fn recv_rpc(
             elem_count,
             scratch,
         )
-        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+        .map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:222",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        })?;
     }
     let frame_bytes = (elem_count as usize) * MSG_PAGE_BYTES;
-    let (seq, rpc, payload) =
-        unpack_message(&scratch[..frame_bytes]).map_err(|_| NvStatus(0x2f))?;
+    let (seq, rpc, payload) = unpack_message(&scratch[..frame_bytes]).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:226",
+            NvStatus(0x2f),
+            source,
+        )
+    })?;
     let payload_len = payload.len();
     let new_tail = (indices.rx_tail + elem_count) % indices.ring_pages;
     io.write32(tail_reg, new_tail)?;
@@ -252,7 +280,6 @@ pub fn recv_rpc(
 }
 
 /// 620.70.06 MCTP+NVDM outbound RPC send (`GspMsgQueueSendCommand` with `NVDM_TYPE_RM_RPC = 0x25`).
-#[allow(clippy::too_many_arguments)]
 pub fn send_rpc_620(
     io: &mut impl RegisterIo,
     indices: &mut RingIndices,
@@ -272,8 +299,15 @@ pub fn send_rpc_620(
     let seq = indices.next_seq;
     let rpc = RpcHeader::request(function, payload.len() as u32, seq, gfid);
     let (total_len, elem_count) =
-        pack_message_620(scratch, NVDM_TYPE_RM_RPC, &rpc, payload, false, None)
-            .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+        pack_message_620(scratch, NVDM_TYPE_RM_RPC, &rpc, payload, false, None).map_err(
+            |source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/gsp_transport.rs:256",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            },
+        )?;
     if indices.tx_free_pages(cmdq_tail) < elem_count {
         return Err(NvStatus(0x1a));
     }
@@ -283,7 +317,13 @@ pub fn send_rpc_620(
         indices.tx_head,
         &scratch[..total_len],
     )
-    .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    .map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:266",
+            NvStatus::INVALID_ARGUMENT,
+            source,
+        )
+    })?;
     // The device must see the new command pages before the producer index
     // publishes them. A host without a DMA backing keeps the no-op default.
     io.publish_cmdq(cmdq_ring)?;
@@ -318,8 +358,15 @@ pub fn recv_rpc_620(
     }
     // Same producer/consumer rule as the R580 receive path.
     io.refresh_msgq(msgq_ring)?;
-    read_ring_pages(msgq_ring, indices.ring_pages, indices.rx_tail, 1, scratch)
-        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+    read_ring_pages(msgq_ring, indices.ring_pages, indices.rx_tail, 1, scratch).map_err(
+        |source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:299",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        },
+    )?;
     // 620.70.06: `mctpPayloadSize` at +0x04 determines element count.
     let mctp_size = u32::from_le_bytes([scratch[4], scratch[5], scratch[6], scratch[7]]) as usize;
     if mctp_size < MSG_ELEM_HDR_620_NO_ENC {
@@ -337,11 +384,23 @@ pub fn recv_rpc_620(
             elem_count,
             scratch,
         )
-        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+        .map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:317",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        })?;
     }
     let frame_bytes = (elem_count as usize) * MSG_PAGE_BYTES;
     let (nvdm_type, rpc, payload) =
-        unpack_message_620(&scratch[..frame_bytes], false).map_err(|_| NvStatus(0x2f))?;
+        unpack_message_620(&scratch[..frame_bytes], false).map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:321",
+                NvStatus(0x2f),
+                source,
+            )
+        })?;
     let payload_len = payload.len();
     let new_tail = (indices.rx_tail + elem_count) % indices.ring_pages;
     io.write32(tail_reg, new_tail)?;
@@ -353,7 +412,6 @@ pub fn recv_rpc_620(
 }
 
 /// 620.70.06 fragmented RPC send using `CONTINUATION_RECORD` (`0x47`) over MCTP+NVDM.
-#[allow(clippy::too_many_arguments)]
 pub fn send_rpc_fragmented_620(
     io: &mut impl RegisterIo,
     indices: &mut RingIndices,
@@ -367,10 +425,16 @@ pub fn send_rpc_fragmented_620(
 ) -> Result<(u32, u32), NvStatus> {
     let start_seq = indices.next_seq;
     let mut splitter = ContinuationSplitter::new(function, payload, start_seq, gfid, max_rpc_bytes)
-        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+        .map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:347",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        })?;
     let mut packets = 0u32;
     while let Some((hdr, chunk)) = splitter.next_chunk() {
-        let _ = send_rpc_620(
+        crate::discard::status(send_rpc_620(
             io,
             indices,
             queue_id,
@@ -379,7 +443,7 @@ pub fn send_rpc_fragmented_620(
             hdr.function,
             chunk,
             gfid,
-        )?;
+        )?);
         packets += 1;
     }
     Ok((start_seq, packets))
@@ -389,7 +453,6 @@ pub fn send_rpc_fragmented_620(
 /// and zero or more `CONTINUATION_RECORD` (`0x47`) packets, matching `_nv013893rm` `[A]`.
 ///
 /// Returns `(first_sequence, packets_sent)`.
-#[allow(clippy::too_many_arguments)]
 pub fn send_rpc_fragmented(
     io: &mut impl RegisterIo,
     indices: &mut RingIndices,
@@ -403,10 +466,16 @@ pub fn send_rpc_fragmented(
 ) -> Result<(u32, u32), NvStatus> {
     let start_seq = indices.next_seq;
     let mut splitter = ContinuationSplitter::new(function, payload, start_seq, gfid, max_rpc_bytes)
-        .map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+        .map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gsp_transport.rs:383",
+                NvStatus::INVALID_ARGUMENT,
+                source,
+            )
+        })?;
     let mut packets = 0u32;
     while let Some((hdr, chunk)) = splitter.next_chunk() {
-        let _ = send_rpc(
+        crate::discard::status(send_rpc(
             io,
             indices,
             queue_id,
@@ -415,7 +484,7 @@ pub fn send_rpc_fragmented(
             hdr.function,
             chunk,
             gfid,
-        )?;
+        )?);
         packets += 1;
     }
     Ok((start_seq, packets))
@@ -423,7 +492,6 @@ pub fn send_rpc_fragmented(
 
 /// Receives and reassembles a primary RPC response followed by zero or more
 /// `CONTINUATION_RECORD` (`0x47`) packets into `out_payload`, matching `_nv013893rm` `[A]`.
-#[allow(clippy::too_many_arguments)]
 pub fn recv_rpc_reassembled(
     io: &mut impl RegisterIo,
     indices: &mut RingIndices,
@@ -441,7 +509,13 @@ pub fn recv_rpc_reassembled(
         };
         let pstart = MSG_ELEM_HEADER_BYTES + RPC_HEADER_BYTES;
         asm.push(&rpc, &scratch[pstart..pstart + plen], out_payload)
-            .map_err(|_| NvStatus(0x25))?;
+            .map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/gsp_transport.rs:421",
+                    NvStatus(0x25),
+                    source,
+                )
+            })?;
     }
     Ok((asm.primary_status(), asm.received_bytes()))
 }
@@ -511,8 +585,11 @@ pub fn wait_for_rm_init_done_with_abi<H: SequencerHost>(
                         dispatch_sequencer_event(host, &rpc, &scratch[pstart..pstart + plen])?;
                     sequencer_cmds_executed = sequencer_cmds_executed.saturating_add(ran);
                 } else if rpc.function == event::GSP_POST_NOCAT_RECORD {
-                    if let Ok(rec) = GspPostNocatRecord::decode(&scratch[pstart..pstart + plen]) {
-                        last_nocat = Some(rec);
+                    match GspPostNocatRecord::decode(&scratch[pstart..pstart + plen]) {
+                        Ok(rec) => last_nocat = Some(rec),
+                        Err(source) => {
+                            crate::note::dropped("src/nvidia/src/gpu/gsp_transport.rs:570", source)
+                        }
                     }
                     nocat_records_seen = nocat_records_seen.saturating_add(1);
                 } else if rpc.function == event::GSP_INIT_DONE {
@@ -593,7 +670,13 @@ pub fn boot_payload_sizes(
     abi: GspAbiVersion,
 ) -> Result<GspBootPayloadSizes, NvStatus> {
     let profile = boot_id.profile().ok_or(NvStatus::NOT_SUPPORTED)?;
-    let fw = GspFirmware::parse(fw_bytes).map_err(|_| NvStatus(0x25))?;
+    let fw = GspFirmware::parse(fw_bytes).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:573",
+            NvStatus(0x25),
+            source,
+        )
+    })?;
     // Any release the session's ABI is defined for: R580 has one, R620 has two patch
     // releases (620.70.06 and 620.73.04), and workstations ship only one of them.
     if !fw.validate_version_any(accepted_fw_versions(abi)) {
@@ -648,7 +731,6 @@ pub trait GspPayloadSink {
 /// - crash report: zeroed, 4096 bytes (`kgspGetCrashcatSysmemBufferSize`).
 ///
 /// `scratch` must be at least 4096 bytes and is used one page at a time.
-#[allow(clippy::too_many_arguments)]
 pub fn write_boot_payloads(
     fw_bytes: &[u8],
     boot_id: BootId,
@@ -665,7 +747,13 @@ pub fn write_boot_payloads(
     }
     let sizes = boot_payload_sizes(fw_bytes, boot_id, confidential_compute, abi)?;
     let profile = boot_id.profile().ok_or(NvStatus::NOT_SUPPORTED)?;
-    let fw = GspFirmware::parse(fw_bytes).map_err(|_| NvStatus(0x25))?;
+    let fw = GspFirmware::parse(fw_bytes).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:645",
+            NvStatus(0x25),
+            source,
+        )
+    })?;
     let fwimage = fw.fwimage().ok_or(NvStatus(0x25))?;
     let signature_src = fw
         .signature_for(&profile, confidential_compute)
@@ -782,7 +870,13 @@ pub fn prepare_gsp_boot(
         return Err(NvStatus::NOT_SUPPORTED);
     }
     let bootloader = crate::gpu::gsp_ucode::bootloader_for(fw_family);
-    let fw = GspFirmware::parse(fw_bytes).map_err(|_| NvStatus(0x25))?;
+    let fw = GspFirmware::parse(fw_bytes).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gsp_transport.rs:762",
+            NvStatus(0x25),
+            source,
+        )
+    })?;
     if !fw.validate_version_any(accepted_fw_versions(abi)) {
         return Err(NvStatus(0x25)); // NV_ERR_INVALID_DATA
     }
@@ -904,7 +998,6 @@ pub fn execute_gsp_boot<H: SequencerHost>(
 /// ABI-aware variant of [`execute_gsp_boot`]: frames all boot RPCs and `wait_for_rm_init_done`
 /// with either R620 MCTP/NVDM or R580 legacy framing according to `abi`.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub fn execute_gsp_boot_with_abi<H: SequencerHost>(
     host: &mut H,
     plan: GspBootPlan,
@@ -1088,7 +1181,6 @@ impl GspContinuationAssembler {
 /// `GspRadix3Layout` and architecture-exact `GspFwWprMeta`, writes BAR0 boot handoff registers,
 /// runs the `GSP_RUN_CPU_SEQUENCER` + `GSP_INIT_DONE` RPC loop, and advances to `BootPhase::Ready`.
 #[inline(never)]
-#[allow(clippy::too_many_arguments)]
 pub fn boot_gsp_rm<H: SequencerHost>(
     host: &mut H,
     fw_bytes: &[u8],
@@ -1365,7 +1457,6 @@ mod tests {
         assert_ne!(host.cmdq_dma, vec![0u8; host.cmdq_dma.len()]);
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn push_gsp_to_cpu(
         io: &mut MockGspBar0,
         msgq_ring: &mut [u8],
@@ -1608,9 +1699,7 @@ mod tests {
         .expect("payloads");
         assert_eq!(written, sizes);
 
-        let entry = |buf: &[u8], index: usize| {
-            u64::from_le_bytes(buf[index * 8..index * 8 + 8].try_into().unwrap())
-        };
+        let entry = |buf: &[u8], index: usize| crate::le::u64(buf, index * 8);
         // Level 0 maps the level-1 page, level 1 the level-2 page, level 2 the data pages.
         assert_eq!(entry(&sink.radix3, 0), base + 0x1000);
         assert_eq!(entry(&sink.radix3[0x1000..], 0), base + 0x2000);
@@ -2179,7 +2268,7 @@ mod tests {
         // Every boot RPC emitted on cmdq must carry the 620 MCTP_MAGIC header (not R580).
         for page in 0..4usize {
             let off = page * MSG_PAGE_BYTES;
-            let magic = u32::from_le_bytes(cmdq[off..off + 4].try_into().unwrap());
+            let magic = crate::le::u32(&cmdq, off);
             assert_eq!(
                 magic, MCTP_MAGIC,
                 "cmdq page {page} must use 620 MCTP framing"

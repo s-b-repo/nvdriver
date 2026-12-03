@@ -553,7 +553,7 @@ fn body<S: Io>(io: &mut S, inputs: &Inputs, run: &mut Run) -> Result<NvStatus, N
     }
     // _nv052321rm: neither result changes the Load status.
     if inputs.buffer && io.page_size(Memory::Buffer)? == NvStatus::OK {
-        let _ = io.address_space_map(Memory::Buffer)?;
+        crate::discard::status(io.address_space_map(Memory::Buffer)?);
     }
     // Transfer indices: framebuffer physical, virtual, and the three
     // system-memory forms.

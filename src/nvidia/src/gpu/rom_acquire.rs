@@ -87,7 +87,13 @@ pub struct Temporary<S: Storage> {
 }
 impl<S: Storage> Temporary<S> {
     fn new(mut storage: S, bytes: usize) -> Result<Self, ErrorOrMemory> {
-        let buffer = storage.allocate(bytes).map_err(|_| ErrorOrMemory::Memory)?;
+        let buffer = storage.allocate(bytes).map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/rom_acquire.rs:90",
+                ErrorOrMemory::Memory,
+                source,
+            )
+        })?;
         if buffer.as_ref().len() != bytes {
             storage.free(buffer);
             return Err(ErrorOrMemory::Safety);
@@ -104,10 +110,13 @@ impl<S: Storage> Temporary<S> {
             self.storage.free(buffer);
         }
         self.bytes = 0;
-        let buffer = self
-            .storage
-            .allocate(bytes)
-            .map_err(|_| ErrorOrMemory::Memory)?;
+        let buffer = self.storage.allocate(bytes).map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/rom_acquire.rs:110",
+                ErrorOrMemory::Memory,
+                source,
+            )
+        })?;
         if buffer.as_ref().len() != bytes {
             self.storage.free(buffer);
             return Err(ErrorOrMemory::Safety);
@@ -174,9 +183,10 @@ impl<S: Storage> Attempt<S> {
     }
     pub fn into_selected(mut self) -> Result<Selected<S>, Self> {
         if self.decision == Decision::Selected {
-            Ok(Selected {
-                temporary: self.temporary.take().unwrap(),
-            })
+            let Some(temporary) = self.temporary.take() else {
+                return Err(self);
+            };
+            Ok(Selected { temporary })
         } else {
             Err(self)
         }
@@ -186,7 +196,6 @@ impl<S: Storage> Attempt<S> {
 /// source leaves returned as Need. Policy/factory/source metadata must describe
 /// the actual owning graph. PMUprehook300 is exact052404 NV_OK on this binding,
 /// not a default for other chips or other PMUHALs. No GPU readiness is implied.
-#[allow(clippy::too_many_arguments)]
 pub fn supplied<const N: usize, S: Storage, B: RegisterIo, D: RegisterIo>(
     binding: rom_source::Selection,
     factory: Gv100PfFactory,
@@ -260,7 +269,9 @@ pub fn supplied<const N: usize, S: Storage, B: RegisterIo, D: RegisterIo>(
         result.decision = Decision::Safety(Error::Bounds(SafetyError::Bounds));
         return result;
     }
-    let temporary = result.temporary.as_mut().unwrap();
+    let Some(temporary) = result.temporary.as_mut() else {
+        return result;
+    };
     if provided.len() > ACQUISITION_BYTES {
         if let Err(e) = temporary.reallocate(provided.len()) {
             result.temporary = None;
@@ -274,7 +285,10 @@ pub fn supplied<const N: usize, S: Storage, B: RegisterIo, D: RegisterIo>(
             return result;
         }
     }
-    let data = temporary.buffer.as_mut().unwrap().as_mut();
+    let Some(data) = temporary.buffer.as_mut().map(|buffer| buffer.as_mut()) else {
+        result.decision = Decision::Safety(Error::StorageBounds);
+        return result;
+    };
     if data.len() < provided.len() {
         result.decision = Decision::Safety(Error::StorageBounds);
         return result;
@@ -295,7 +309,9 @@ pub fn supplied<const N: usize, S: Storage, B: RegisterIo, D: RegisterIo>(
     // supplied length. The final063cd770 tail restores that original length;
     // retain it here, including the zeroed vacated prefix tail.
     result.observed.normalize = Some(normalized.status);
-    let _parsed_ok = if state.tail.descriptors.is_some() {
+    // The parse outcome is recorded in `result.observed.parse`; the local only
+    // shaped the branch, so it is dropped explicitly.
+    _ = if state.tail.descriptors.is_some() {
         result.observed.parse = Some(NvStatus::OK);
         true
     } else {
@@ -451,7 +467,13 @@ impl<S: Storage> Attempt<S> {
             .map_err(|s| Error::Prom(super::rom_prom::Error::Io(s)))?;
         let diagnostics = state.diagnostics[0x10c..0x164]
             .try_into()
-            .map_err(|_| Error::StorageBounds)?;
+            .map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/gpu/rom_acquire.rs:454",
+                    Error::StorageBounds,
+                    source,
+                )
+            })?;
         let validation = super::rom_validate::validate(
             target,
             self.policy.packed_pci,
@@ -525,7 +547,13 @@ impl<S: Storage> Attempt<S> {
         let mut declared = ACQUISITION_BYTES;
         let mut diagnostics = state.diagnostics[0x164..0x1bc]
             .try_into()
-            .map_err(|_| Error::StorageBounds)?;
+            .map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/gpu/rom_acquire.rs:546",
+                    Error::StorageBounds,
+                    source,
+                )
+            })?;
         let result = super::rom_acpi::acquire(
             &mut temporary.storage,
             &mut temporary.buffer,
@@ -606,88 +634,93 @@ impl<S: Storage> Attempt<S> {
             Ok(_) => NvStatus::OK,
             Err(status) => status,
         });
-        if let Ok((handle, bytes, checksum)) = lookup {
-            let image = match cache.bytes(handle) {
-                Ok(v) if v.len() == bytes => v,
-                _ => {
-                    self.decision = Decision::Safety(Error::StorageBounds);
-                    return Err(Error::StorageBounds);
+        match lookup {
+            Ok((handle, bytes, checksum)) => {
+                let image = match cache.bytes(handle) {
+                    Ok(v) if v.len() == bytes => v,
+                    _ => {
+                        self.decision = Decision::Safety(Error::StorageBounds);
+                        return Err(Error::StorageBounds);
+                    }
+                };
+                if bytes < 4 {
+                    let e = Error::Bounds(SafetyError::Bounds);
+                    self.decision = Decision::Safety(e);
+                    return Err(e);
                 }
-            };
-            if bytes < 4 {
-                let e = Error::Bounds(SafetyError::Bounds);
-                self.decision = Decision::Safety(e);
-                return Err(e);
-            }
-            let actual = image
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .fold(0u32, |sum, b| sum.wrapping_add(u32::from_le_bytes(*b)));
-            self.observed.cache_checksum_valid = Some(actual == checksum);
-            if actual == checksum {
-                let temporary = self.temporary.as_mut().ok_or(Error::InvalidContinuation)?;
-                if bytes > ACQUISITION_BYTES {
-                    if let Err(error) = temporary.reallocate(bytes) {
-                        self.temporary = None;
-                        self.decision = match error {
-                            ErrorOrMemory::Memory => {
-                                state.tail.fd8 = 5;
-                                Decision::Status(NvStatus(0x51))
-                            }
-                            ErrorOrMemory::Safety => Decision::Safety(Error::StorageBounds),
-                        };
+                let actual = image
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .fold(0u32, |sum, b| sum.wrapping_add(u32::from_le_bytes(*b)));
+                self.observed.cache_checksum_valid = Some(actual == checksum);
+                if actual == checksum {
+                    let temporary = self.temporary.as_mut().ok_or(Error::InvalidContinuation)?;
+                    if bytes > ACQUISITION_BYTES {
+                        if let Err(error) = temporary.reallocate(bytes) {
+                            self.temporary = None;
+                            self.decision = match error {
+                                ErrorOrMemory::Memory => {
+                                    state.tail.fd8 = 5;
+                                    Decision::Status(NvStatus(0x51))
+                                }
+                                ErrorOrMemory::Safety => Decision::Safety(Error::StorageBounds),
+                            };
+                            return Ok(self.decision);
+                        }
+                    }
+                    let target = temporary
+                        .buffer
+                        .as_mut()
+                        .ok_or(Error::InvalidContinuation)?
+                        .as_mut();
+                    if target.len() < bytes {
+                        self.decision = Decision::Safety(Error::StorageBounds);
+                        return Err(Error::StorageBounds);
+                    }
+                    target[..bytes].copy_from_slice(image);
+                    temporary.bytes = bytes;
+                    temporary.source = 4;
+                    state.diagnostics[0] = 4;
+                    state.diagnostics[0x5c] = 0;
+                    let force =
+                        self.policy.platform_991 || self.policy.vbios_2c5 || self.gpu929 != 0;
+                    if self.policy.legacy_90f && !force {
+                        self.decision = Decision::Selected;
                         return Ok(self.decision);
                     }
-                }
-                let target = temporary
-                    .buffer
-                    .as_mut()
-                    .ok_or(Error::InvalidContinuation)?
-                    .as_mut();
-                if target.len() < bytes {
-                    self.decision = Decision::Safety(Error::StorageBounds);
-                    return Err(Error::StorageBounds);
-                }
-                target[..bytes].copy_from_slice(image);
-                temporary.bytes = bytes;
-                temporary.source = 4;
-                state.diagnostics[0] = 4;
-                state.diagnostics[0x5c] = 0;
-                let force = self.policy.platform_991 || self.policy.vbios_2c5 || self.gpu929 != 0;
-                if self.policy.legacy_90f && !force {
-                    self.decision = Decision::Selected;
+                    let gate = match self.factory.verify_replacement(
+                        &target[..bytes],
+                        self.policy.packed_pci,
+                        self.policy.platform_92b,
+                        &mut state.tail.patch,
+                    ) {
+                        Ok(status) => status,
+                        Err(error) => {
+                            let e = Error::Bounds(error);
+                            self.decision = Decision::Safety(e);
+                            return Err(e);
+                        }
+                    };
+                    self.observed.replacement = Some(gate);
+                    self.decision = if gate == NvStatus::OK {
+                        Decision::Selected
+                    } else {
+                        Decision::Need(Next::Acpi {
+                            supplied_fallback: true,
+                        })
+                    };
                     return Ok(self.decision);
                 }
-                let gate = match self.factory.verify_replacement(
-                    &target[..bytes],
-                    self.policy.packed_pci,
-                    self.policy.platform_92b,
-                    &mut state.tail.patch,
-                ) {
-                    Ok(status) => status,
-                    Err(error) => {
-                        let e = Error::Bounds(error);
-                        self.decision = Decision::Safety(e);
-                        return Err(e);
-                    }
-                };
-                self.observed.replacement = Some(gate);
-                self.decision = if gate == NvStatus::OK {
-                    Decision::Selected
-                } else {
-                    Decision::Need(Next::Acpi {
-                        supplied_fallback: true,
-                    })
-                };
-                return Ok(self.decision);
+                state.diagnostics[0x5c] = 0x27;
             }
-            state.diagnostics[0x5c] = 0x27;
-        } else if let Err(status) = lookup {
-            if status.0 == 0x57 {
-                state.diagnostics[0x5c] = 0x30;
-            } else if status.0 == 0x1f {
-                state.diagnostics[0x5c] = 0x21;
+            Err(status) => {
+                crate::note::dropped("src/nvidia/src/gpu/rom_acquire.rs:638", status);
+                if status.0 == 0x57 {
+                    state.diagnostics[0x5c] = 0x30;
+                } else if status.0 == 0x1f {
+                    state.diagnostics[0x5c] = 0x21;
+                }
             }
         }
         // Actual Linux049791 is unconditionallyNV56, so049790/load is never

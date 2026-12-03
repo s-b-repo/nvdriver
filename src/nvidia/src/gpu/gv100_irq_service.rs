@@ -150,7 +150,7 @@ impl StormGuardedServicer {
     pub fn mask_all(io: &mut impl RegisterIo) -> Result<(), NvStatus> {
         io.write32(PMC_INTR_EN_CLEAR_0, u32::MAX)?;
         io.write32(PMC_INTR_EN_CLEAR_1, u32::MAX)?;
-        let _ = io.read32(PMC_INTR_EN_0)?;
+        crate::discard::status(io.read32(PMC_INTR_EN_0)?);
         Ok(())
     }
 
@@ -165,7 +165,7 @@ impl StormGuardedServicer {
             return Ok(false);
         }
         io.write32(PMC_INTR_EN_CLEAR_0, self.active_mask)?;
-        let _ = io.read32(PMC_INTR_EN_0)?;
+        crate::discard::status(io.read32(PMC_INTR_EN_0)?);
         Ok(true)
     }
 
@@ -281,7 +281,7 @@ impl StormGuardedServicer {
         // Storm breaker: any bit still asserted in NV_PMC_INTR_0 is quarantined out of
         // active_mask, EXCEPT a newly arrived PGRAPH SW-method trap (`PGRAPH_INTR == 0x10`)
         // that landed before the `PMC_INTR_0` recheck.
-        let _ = sw_methods_serviced;
+        _ = sw_methods_serviced;
         let mut remaining = io.read32(PMC_INTR_0)? & self.active_mask;
         if (remaining & PMC_BIT_PGRAPH) != 0 {
             let fresh_gr = io.read32(PGRAPH_INTR)?;
@@ -298,7 +298,7 @@ impl StormGuardedServicer {
         if self.active_mask != 0 {
             io.write32(XVE_EOI, 0)?;
             io.write32(PMC_INTR_EN_SET_0, self.active_mask)?;
-            let _ = io.read32(PMC_INTR_EN_0)?;
+            crate::discard::status(io.read32(PMC_INTR_EN_0)?);
         }
 
         self.total_serviced = self.total_serviced.saturating_add(1);

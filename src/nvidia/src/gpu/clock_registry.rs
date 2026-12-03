@@ -125,7 +125,9 @@ fn method(pointer: u64) -> Result<Option<pool::MethodId>, NvStatus> {
         return Ok(None);
     }
     let offset = pointer.checked_sub(TEXT).ok_or(NvStatus::NOT_SUPPORTED)?;
-    let value = u32::try_from(offset.checked_add(1).ok_or(INVALID)?).map_err(|_| INVALID)?;
+    let value = u32::try_from(offset.checked_add(1).ok_or(INVALID)?).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/gpu/clock_registry.rs:128", INVALID, source)
+    })?;
     Ok(Some(pool::MethodId(NonZeroU32::new(value).ok_or(INVALID)?)))
 }
 fn method_address(method: pool::MethodId) -> u64 {
@@ -215,7 +217,9 @@ impl<'a, B: Services> Registry<'a, B> {
         self.io
     }
     fn id(&self) -> pool::PoolId {
-        pool::PoolId(token(self.namespace, 0).expect("allocated namespace"))
+        // namespace<<16|1 is never zero, so the fallback arm is unreachable;
+        // it exists to keep id() panic-free (pool::Io fixes its signature).
+        pool::PoolId(token(self.namespace, 0).ok().unwrap_or(NonZeroU32::MIN))
     }
     fn index(&self, id: NonZeroU32, len: usize) -> Result<usize, NvStatus> {
         if id.get() >> 16 != self.namespace {
@@ -923,7 +927,13 @@ impl<'a, 'storage, B: Services> Factory<'a, 'storage, B> {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n <= u16::MAX as u32).then_some(n + 1)
             })
-            .map_err(|_| NvStatus::INSUFFICIENT_RESOURCES)?;
+            .map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_registry.rs:928",
+                    NvStatus::INSUFFICIENT_RESOURCES,
+                    source,
+                )
+            })?;
         Ok(Self {
             producer: Some(level::Producer::with_journal(io, journal)),
             registry: None,
@@ -1081,7 +1091,9 @@ impl<'a, 'storage, B: Services> Factory<'a, 'storage, B> {
         Ok(self.producer.as_mut().ok_or(INVALID)?.source())
     }
     fn id(&self) -> pool::PoolId {
-        pool::PoolId(token(self.namespace, 0).expect("allocated namespace"))
+        // namespace<<16|1 is never zero; the fallback arm exists only to keep
+        // id() panic-free (pool::Io fixes its signature).
+        pool::PoolId(token(self.namespace, 0).ok().unwrap_or(NonZeroU32::MIN))
     }
     fn registry(&mut self) -> Result<&mut Registry<'a, B>, NvStatus> {
         self.guard()?;

@@ -95,7 +95,12 @@ pub fn normalize_prefix(data: &mut [u8]) -> Result<Normalized, SafetyError> {
             })
         }
         Err(Error::Safety(error)) => return Err(error),
-        Err(Error::Capacity) => unreachable!(),
+        Err(Error::Capacity) => {
+            return Ok(Normalized {
+                status: nv_rs_abi::NvStatus(0x1f),
+                bytes: data.len(),
+            })
+        }
     };
     let mut bytes = data.len();
     if base != 0 && ![0xaa55, 0x4e56, 0xbb77].contains(&original_signature) {

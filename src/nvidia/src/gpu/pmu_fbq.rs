@@ -551,7 +551,13 @@ impl Transport {
             if let Some(memory) = self.memory.as_mut() {
                 memory
                     .release(u32::from(pending.heap_offset))
-                    .map_err(|_| INVALID_STATE)?;
+                    .map_err(|source| {
+                        crate::note::mapped(
+                            "src/nvidia/src/gpu/pmu_fbq.rs:554",
+                            INVALID_STATE,
+                            source,
+                        )
+                    })?;
             }
             self.pending = Some(Pending {
                 done: true,
@@ -653,7 +659,9 @@ impl Transport {
         }
         let memory = self.memory.as_mut().ok_or(NOT_SUPPORTED)?;
         let heap_offset = match memory.allocate(heap_bytes as u16) {
-            Allocation::Allocated { offset } => u16::try_from(offset).map_err(|_| INVALID_STATE)?,
+            Allocation::Allocated { offset } => u16::try_from(offset).map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/pmu_fbq.rs:656", INVALID_STATE, source)
+            })?,
             _ => return Err(NOT_SUPPORTED),
         };
         self.last_sequence = sequence;

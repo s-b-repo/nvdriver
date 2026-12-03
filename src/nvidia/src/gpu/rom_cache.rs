@@ -63,7 +63,10 @@ impl<B: Storage> Cache<B> {
         // Original allocates even when it will reuse an existing cache image.
         let mut candidate = match self.storage.allocate(image.len()) {
             Ok(value) => value,
-            Err(_) => return fail(0x51),
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/rom_cache.rs:66", source);
+                return fail(0x51);
+            }
         };
         if candidate.as_ref().len() != image.len() || candidate.as_mut().len() != image.len() {
             self.storage.free(candidate);
@@ -76,7 +79,10 @@ impl<B: Storage> Cache<B> {
                 .is_some_and(|e| e.buffer.as_ref().len() == image.len() && e.checksum == checksum)
         });
         let index = if let Some(index) = existing {
-            let entry = self.entries[index].as_mut().unwrap();
+            let Some(entry) = self.entries[index].as_mut() else {
+                self.storage.free(candidate);
+                return fail(0x40);
+            };
             entry.references = entry.references.wrapping_add(1);
             entry.buffer.as_mut().copy_from_slice(image);
             self.storage.free(candidate);
@@ -144,7 +150,9 @@ impl<B: Storage> Cache<B> {
                 .flatten()
                 .find(|e| e.key == owner)
             {
-                let image = self.entries[entry.index].as_ref().unwrap();
+                let Some(image) = self.entries[entry.index].as_ref() else {
+                    return Err(NvStatus(0x57));
+                };
                 return Ok((
                     Handle {
                         cache: self.id,
@@ -292,8 +300,8 @@ mod tests {
                             bytes.len() as u32,
                             entry.checksum,
                             entry.references,
-                            u32::from_le_bytes(bytes[..4].try_into().unwrap()),
-                            u32::from_le_bytes(bytes[4..8].try_into().unwrap())
+                            crate::le::u32(bytes, 0),
+                            crate::le::u32(bytes, 4)
                         ],
                         *expected,
                         "case {case_index} entry {i}"

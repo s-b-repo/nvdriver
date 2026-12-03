@@ -97,7 +97,10 @@ impl<'a, I: RegisterIo> Reader<'a, I> {
         }
         let base = match self.lookup_base()? {
             Ok(n) => n,
-            Err(_) => return Ok(None),
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/rom_prom.rs:100", source);
+                return Ok(None);
+            }
         };
         Ok(self.signature(base)?.then_some(base))
     }
@@ -134,7 +137,10 @@ impl<'a, I: RegisterIo> Reader<'a, I> {
                     base = value;
                     self.signature(base)?
                 }
-                Err(_) => false,
+                Err(source) => {
+                    crate::note::dropped("src/nvidia/src/gpu/rom_prom.rs:138", source);
+                    false
+                }
             };
             if !valid {
                 // Original error path still performs these metadata reads.

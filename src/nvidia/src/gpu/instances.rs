@@ -105,7 +105,13 @@ impl Instances {
     pub fn prepare() -> Result<Initializer, NvStatus> {
         let owner = NEXT_OWNER
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
-            .map_err(|_| NvStatus::INSUFFICIENT_RESOURCES)?;
+            .map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/instances.rs:108",
+                    NvStatus::INSUFFICIENT_RESOURCES,
+                    source,
+                )
+            })?;
         Ok(Initializer { owner })
     }
     pub fn new() -> Result<Self, NvStatus> {

@@ -455,7 +455,10 @@ fn mc_mask<S: Io>(io: &mut S, index: u32) -> Result<u32, Error> {
         9 | 0xc | 0xf..=0x17 | 0x23 | 0x26..=0x28 | 0x2f | 0x41 | 0x54 => {
             match io.fifo_lookup(8, index, 6)? {
                 Ok(bit) => 1 << (bit & 31),
-                Err(_) => 0,
+                Err(source) => {
+                    crate::note::dropped("src/nvidia/src/gpu/nvdec_hs_run.rs:458", source);
+                    0
+                }
             }
         }
         0xd | 0x31 => return Err(Error::Unsupported),

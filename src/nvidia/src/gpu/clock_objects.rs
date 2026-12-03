@@ -369,8 +369,7 @@ impl BaseState {
         mut method: impl FnMut(u64) -> Result<MethodId, NvStatus>,
     ) -> Result<Self, NvStatus> {
         let byte_5c = *raw.get(0x5c).ok_or(NvStatus::INVALID_ARGUMENT)?;
-        let qword =
-            |o| u64::from_le_bytes(raw[o..o + 8].try_into().expect("validated object extent"));
+        let qword = |o| crate::le::u64(raw, o);
         let p = qword(0);
         let template_0 = if p == 0 { None } else { Some(template(p)?) };
         let mut methods_10_38 = [None; 6];
@@ -384,11 +383,13 @@ impl BaseState {
             template_0,
             methods_10_38,
             word_50: qword(0x50),
-            word_58: u32::from_le_bytes(
-                raw[0x58..0x5c]
-                    .try_into()
-                    .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-            ),
+            word_58: u32::from_le_bytes(raw[0x58..0x5c].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:389",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?),
             byte_5c,
         })
     }
@@ -404,8 +405,7 @@ impl Header {
         mut method: impl FnMut(u64) -> Result<MethodId, NvStatus>,
     ) -> Result<Self, NvStatus> {
         let raw = raw.get(..64).ok_or(NvStatus::INVALID_ARGUMENT)?;
-        let q =
-            |i| u64::from_le_bytes(raw[i..i + 8].try_into().expect("validated template extent"));
+        let q = |i| crate::le::u64(raw, i);
         let p = q(0);
         let template_0 = if p == 0 { None } else { Some(template(p)?) };
         let mut methods = [None; 7];
@@ -418,9 +418,13 @@ impl Header {
         Ok(Self {
             template_0,
             method_8: methods[0],
-            methods_10_38: methods[1..]
-                .try_into()
-                .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
+            methods_10_38: methods[1..].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:421",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?,
         })
     }
 }
@@ -438,48 +442,52 @@ impl DividerState {
     pub fn decode_original_layout(raw: &[u8]) -> Result<Self, NvStatus> {
         let raw = raw.get(..0x97).ok_or(NvStatus::INVALID_ARGUMENT)?;
         Ok(Self {
-            word_88: u64::from_le_bytes(
-                raw[0x88..0x90]
-                    .try_into()
-                    .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-            ),
-            word_90: u32::from_le_bytes(
-                raw[0x90..0x94]
-                    .try_into()
-                    .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-            ),
+            word_88: u64::from_le_bytes(raw[0x88..0x90].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:442",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?),
+            word_90: u32::from_le_bytes(raw[0x90..0x94].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:447",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?),
             byte_94: raw[0x94],
-            word_95: u16::from_le_bytes(
-                raw[0x95..0x97]
-                    .try_into()
-                    .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-            ),
+            word_95: u16::from_le_bytes(raw[0x95..0x97].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:453",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?),
         })
     }
 }
 impl WideDividerState {
     pub fn decode_original_layout(raw: &[u8]) -> Result<Self, NvStatus> {
         let raw = raw.get(..0x112).ok_or(NvStatus::INVALID_ARGUMENT)?;
-        let d = |o| {
-            u32::from_le_bytes(
-                raw[o..o + 4]
-                    .try_into()
-                    .expect("validated wide object extent"),
-            )
-        };
+        let d = |o| crate::le::u32(raw, o);
         Ok(Self {
             word_10c: d(0x10c),
-            word_110: u16::from_le_bytes(
-                raw[0x110..0x112]
-                    .try_into()
-                    .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-            ),
+            word_110: u16::from_le_bytes(raw[0x110..0x112].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:467",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?),
             word_d4: d(0xd4),
-            word_e0: u64::from_le_bytes(
-                raw[0xe0..0xe8]
-                    .try_into()
-                    .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
-            ),
+            word_e0: u64::from_le_bytes(raw[0xe0..0xe8].try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_objects.rs:473",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?),
         })
     }
 }

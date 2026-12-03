@@ -102,13 +102,11 @@ pub fn check_signature(
         *dcb_17c = 0;
         return Ok(NvStatus(0xffff));
     }
-    Ok(
-        if u32::from_le_bytes(header[12..16].try_into().unwrap()) == 0x4edcbdcb {
-            NvStatus::OK
-        } else {
-            NvStatus(0xffff)
-        },
-    )
+    Ok(if crate::le::u32(&header, 12) == 0x4edcbdcb {
+        NvStatus::OK
+    } else {
+        NvStatus(0xffff)
+    })
 }
 
 /// DCB 4.x display device type (`word0 & 0xf`) matching `_nv021849rm` / `_nv060138rm`.

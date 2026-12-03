@@ -965,39 +965,52 @@ pub fn execute_sec2_booter_load<R: crate::gpu::registers::RegisterIo>(
     }
     let limit = desc.max_poll_iters.max(1);
     // 1. Configure SEC2 FBIF aperture 0 for coherent sysmem physical DMA.
-    regs.write32(NV_PSEC_FBIF_CTL, 0x80)
-        .map_err(|_| ERR_GENERIC)?;
+    regs.write32(NV_PSEC_FBIF_CTL, 0x80).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:955", ERR_GENERIC, source)
+    })?;
     regs.write32(NV_PSEC_FBIF_TRANSCFG0, 0x0000_0006)
-        .map_err(|_| ERR_GENERIC)?;
-    regs.write32(NV_PSEC_FALCON_DMACTL, 0)
-        .map_err(|_| ERR_GENERIC)?;
+        .map_err(|source| {
+            crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:958", ERR_GENERIC, source)
+        })?;
+    regs.write32(NV_PSEC_FALCON_DMACTL, 0).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:962", ERR_GENERIC, source)
+    })?;
 
     // 2. Program DMATRFBASE / DMATRFBASE1 (shifted right by 8 bits).
     let base_shifted = desc.image_dma >> 8;
     regs.write32(NV_PSEC_FALCON_DMATRFBASE, base_shifted as u32)
-        .map_err(|_| ERR_GENERIC)?;
+        .map_err(|source| {
+            crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:968", ERR_GENERIC, source)
+        })?;
     regs.write32(NV_PSEC_FALCON_DMATRFBASE1, (base_shifted >> 32) as u32)
-        .map_err(|_| ERR_GENERIC)?;
+        .map_err(|source| {
+            crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:972", ERR_GENERIC, source)
+        })?;
 
     // 3. DMA-load IMEM in 256-byte chunks (marking secure pages >= sec_imem_offset).
     let mut off = 0u32;
     while off < desc.imem_size {
         regs.write32(NV_PSEC_FALCON_DMATRFMOFFS, off)
-            .map_err(|_| ERR_GENERIC)?;
+            .map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:980", ERR_GENERIC, source)
+            })?;
         regs.write32(NV_PSEC_FALCON_DMATRFFBOFFS, desc.imem_offset + off)
-            .map_err(|_| ERR_GENERIC)?;
+            .map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:984", ERR_GENERIC, source)
+            })?;
         let mut cmd = (0x6 << 8) | (1 << 4); // 256B + IMEM
         if off >= desc.sec_imem_offset {
             cmd |= 1 << 2; // SECURE
         }
         regs.write32(NV_PSEC_FALCON_DMATRFCMD, cmd)
-            .map_err(|_| ERR_GENERIC)?;
+            .map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:992", ERR_GENERIC, source)
+            })?;
         let mut ok = false;
         for _ in 0..limit {
-            if (regs
-                .read32(NV_PSEC_FALCON_DMATRFCMD)
-                .map_err(|_| ERR_GENERIC)?
-                & 0x2)
+            if (regs.read32(NV_PSEC_FALCON_DMATRFCMD).map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:999", ERR_GENERIC, source)
+            })? & 0x2)
                 != 0
             {
                 ok = true;
@@ -1014,17 +1027,22 @@ pub fn execute_sec2_booter_load<R: crate::gpu::registers::RegisterIo>(
     let mut doff = 0u32;
     while doff < desc.dmem_size {
         regs.write32(NV_PSEC_FALCON_DMATRFMOFFS, doff)
-            .map_err(|_| ERR_GENERIC)?;
+            .map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1018", ERR_GENERIC, source)
+            })?;
         regs.write32(NV_PSEC_FALCON_DMATRFFBOFFS, desc.dmem_offset + doff)
-            .map_err(|_| ERR_GENERIC)?;
+            .map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1022", ERR_GENERIC, source)
+            })?;
         regs.write32(NV_PSEC_FALCON_DMATRFCMD, 0x6 << 8)
-            .map_err(|_| ERR_GENERIC)?;
+            .map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1026", ERR_GENERIC, source)
+            })?;
         let mut ok = false;
         for _ in 0..limit {
-            if (regs
-                .read32(NV_PSEC_FALCON_DMATRFCMD)
-                .map_err(|_| ERR_GENERIC)?
-                & 0x2)
+            if (regs.read32(NV_PSEC_FALCON_DMATRFCMD).map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1033", ERR_GENERIC, source)
+            })? & 0x2)
                 != 0
             {
                 ok = true;
@@ -1039,23 +1057,29 @@ pub fn execute_sec2_booter_load<R: crate::gpu::registers::RegisterIo>(
 
     // 5. Pass WPR2 metadata DMA address in MAILBOX0/1, set BOOTVEC = 0, and start SEC2.
     regs.write32(NV_PSEC_FALCON_MAILBOX0, desc.wpr_meta_dma as u32)
-        .map_err(|_| ERR_GENERIC)?;
+        .map_err(|source| {
+            crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1052", ERR_GENERIC, source)
+        })?;
     regs.write32(NV_PSEC_FALCON_MAILBOX1, (desc.wpr_meta_dma >> 32) as u32)
-        .map_err(|_| ERR_GENERIC)?;
-    regs.write32(NV_PSEC_FALCON_BOOTVEC, 0)
-        .map_err(|_| ERR_GENERIC)?;
-    regs.write32(NV_PSEC_FALCON_CPUCTL, 0x2)
-        .map_err(|_| ERR_GENERIC)?;
+        .map_err(|source| {
+            crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1056", ERR_GENERIC, source)
+        })?;
+    regs.write32(NV_PSEC_FALCON_BOOTVEC, 0).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1060", ERR_GENERIC, source)
+    })?;
+    regs.write32(NV_PSEC_FALCON_CPUCTL, 0x2).map_err(|source| {
+        crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1063", ERR_GENERIC, source)
+    })?;
 
     // 6. Poll CPUCTL.HALTED (bit 4) and verify MAILBOX0 == 0.
     for _ in 0..limit {
-        let cpuctl = regs
-            .read32(NV_PSEC_FALCON_CPUCTL)
-            .map_err(|_| ERR_GENERIC)?;
+        let cpuctl = regs.read32(NV_PSEC_FALCON_CPUCTL).map_err(|source| {
+            crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1069", ERR_GENERIC, source)
+        })?;
         if (cpuctl & 0x10) != 0 {
-            let mbox0 = regs
-                .read32(NV_PSEC_FALCON_MAILBOX0)
-                .map_err(|_| ERR_GENERIC)?;
+            let mbox0 = regs.read32(NV_PSEC_FALCON_MAILBOX0).map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/gsp_boot.rs:1073", ERR_GENERIC, source)
+            })?;
             return if mbox0 == 0 { Ok(0) } else { Err(ERR_GENERIC) };
         }
     }
@@ -1201,9 +1225,7 @@ mod tests {
         let mut buf = vec![0xffu8; r3.total_bytes() as usize];
         r3.build(&mut buf, base).unwrap();
 
-        let entry = |buf: &[u8], index: usize| {
-            u64::from_le_bytes(buf[index * 8..index * 8 + 8].try_into().unwrap())
-        };
+        let entry = |buf: &[u8], index: usize| crate::le::u64(buf, index * 8);
         assert_eq!(entry(&buf, 0), base + 0x1000);
         assert_eq!(entry(&buf[0x1000..], 0), base + 0x2000);
         assert_eq!(entry(&buf[0x1000..], 1), base + 0x3000);
@@ -1239,9 +1261,7 @@ mod tests {
         ];
         r3.build_page_tables(&mut pt, 0x2_0000_0000, &runs).unwrap();
 
-        let entry = |buf: &[u8], index: usize| {
-            u64::from_le_bytes(buf[index * 8..index * 8 + 8].try_into().unwrap())
-        };
+        let entry = |buf: &[u8], index: usize| crate::le::u64(buf, index * 8);
         // The directories map their own contiguous pages arithmetically.
         assert_eq!(entry(&pt, 0), 0x2_0000_1000);
         assert_eq!(entry(&pt[0x1000..], 0), 0x2_0000_2000);
@@ -2035,12 +2055,12 @@ pub fn reset_gsp_falcon(
     let v = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
     io.write32(riscv_reg::NV_PGSP_FALCON_ENGINE, v | 1)?;
     for _ in 0..GSP_RESET_PROPAGATION_DELAY_READS {
-        let _ = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
+        crate::discard::status(io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?);
     }
     let v2 = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
     io.write32(riscv_reg::NV_PGSP_FALCON_ENGINE, v2 & !1)?;
     for _ in 0..GSP_RESET_PROPAGATION_DELAY_READS {
-        let _ = io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?;
+        crate::discard::status(io.read32(riscv_reg::NV_PGSP_FALCON_ENGINE)?);
     }
 
     for _ in 0..GSP_RESET_SCRUB_POLL_ITERS {
@@ -2130,7 +2150,7 @@ pub fn poll_gh100_bcr_boot_done(
             return Ok(false);
         }
     }
-    let _ = io.read32(riscv_reg::NV_PGSP_FALCON_HWCFG2)?;
+    crate::discard::status(io.read32(riscv_reg::NV_PGSP_FALCON_HWCFG2)?);
     Err(nv_rs_abi::NvStatus(0x55))
 }
 

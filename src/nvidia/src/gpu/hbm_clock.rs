@@ -188,7 +188,7 @@ fn program_coeff(
         return None;
     }
     io.write32(HBMPLL_COEFF_MC, coeff.0).ok()?;
-    let _ = safe_read(io, fbpa_coeff(0))?;
+    crate::discard::status(safe_read(io, fbpa_coeff(0))?);
     if !check_canary(io) {
         return None;
     }

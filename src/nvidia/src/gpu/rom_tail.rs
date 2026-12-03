@@ -113,7 +113,6 @@ pub fn security_size(entries: &[rom_descriptors::Descriptor]) -> u32 {
 /// Caller releases its temporary candidate on every returned Outcome, including
 /// failure, while retaining cache publication and FW cleanup ownership. Errors
 /// are explicit safety bounds rather than invented original status codes.
-#[allow(clippy::too_many_arguments)]
 pub fn finish_selected<
     const N: usize,
     S: rom_cache::Storage,

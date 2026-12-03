@@ -655,8 +655,7 @@ mod tests {
             &mut buf,
         );
         assert_eq!(st, NvStatus::OK);
-        let words: [u32; 12] =
-            core::array::from_fn(|i| u32::from_le_bytes(buf[4 * i..4 * i + 4].try_into().unwrap()));
+        let words: [u32; 12] = core::array::from_fn(|i| crate::le::u32(&buf, 4 * i));
         assert_eq!(
             words,
             [

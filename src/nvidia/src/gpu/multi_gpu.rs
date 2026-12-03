@@ -360,7 +360,6 @@ impl FabricExportTable {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn export_memory(
         &mut self,
         uuid: [u8; 16],
@@ -734,8 +733,8 @@ mod tests {
         assert_eq!(mc.set_failure(true, 0x40), NvStatus(0x56));
         let mut info = [0u8; NV00FD_GET_INFO_PARAMS_BYTES];
         assert_eq!(mc.encode_info(&mut info), NvStatus::OK);
-        assert_eq!(u32::from_le_bytes(info[0x14..0x18].try_into().unwrap()), 2);
-        assert_eq!(u32::from_le_bytes(info[0x18..0x1c].try_into().unwrap()), 2);
+        assert_eq!(crate::le::u32(&info, 0x14), 2);
+        assert_eq!(crate::le::u32(&info, 0x18), 2);
     }
 
     #[test]

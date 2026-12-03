@@ -566,18 +566,12 @@ mod tests {
         assert_eq!(rpc[1], UNIT_VOLT);
         assert_eq!(rpc[2], FUNC_VOLT_SET_VOLTAGE);
         assert_eq!(rpc[0x10], VOLT_CLIENT_PERF_CORE_VF_SEQ);
-        assert_eq!(u32::from_le_bytes(rpc[0x14..0x18].try_into().unwrap()), 1);
+        assert_eq!(crate::le::u32(&rpc, 0x14), 1);
         assert_eq!(rpc[0x18], 0);
-        assert_eq!(
-            u32::from_le_bytes(rpc[0x1c..0x20].try_into().unwrap()),
-            950_000
-        );
+        assert_eq!(crate::le::u32(&rpc, 0x1c), 950_000);
         // Verify overvolt request is hard-clamped to 1.05 V.
         init_volt_set_voltage_rpc(&mut rpc, VOLT_CLIENT_PERF_CORE_VF_SEQ, 0, 1_400_000);
-        assert_eq!(
-            u32::from_le_bytes(rpc[0x1c..0x20].try_into().unwrap()),
-            MAX_SAFE_VOLT_UV
-        );
+        assert_eq!(crate::le::u32(&rpc, 0x1c), MAX_SAFE_VOLT_UV);
     }
 
     #[test]

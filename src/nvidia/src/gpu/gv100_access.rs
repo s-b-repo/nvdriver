@@ -33,7 +33,13 @@ impl AccessInputs {
             b.get(o..o + N)
                 .ok_or(NvStatus::INVALID_ARGUMENT)?
                 .try_into()
-                .map_err(|_| NvStatus::INVALID_ARGUMENT)
+                .map_err(|source| {
+                    crate::note::mapped(
+                        "src/nvidia/src/gpu/gv100_access.rs:36",
+                        NvStatus::INVALID_ARGUMENT,
+                        source,
+                    )
+                })
         }
         let address = u64::from_le_bytes(bytes(gpu, 0xd70)?);
         let peer = u64::from_le_bytes(bytes(gpu, 0x2430)?);

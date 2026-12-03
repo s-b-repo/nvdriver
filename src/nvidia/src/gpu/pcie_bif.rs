@@ -246,7 +246,7 @@ impl PcieBifState {
         }
         if !trained {
             // Roll back target link speed on training timeout.
-            let _ = io.write32(NV_XVE_LINK_CONTROL_STATUS_2, orig_lcs2);
+            crate::discard::status(io.write32(NV_XVE_LINK_CONTROL_STATUS_2, orig_lcs2));
             return Err(NvStatus(0x65)); // NV_ERR_TIMEOUT
         }
         let after = self.read_link_status(io)?.speed;

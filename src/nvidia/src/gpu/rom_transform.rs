@@ -25,14 +25,10 @@ fn range(data: &[u8], declared: usize, offset: usize, bytes: usize) -> Result<&[
     data.get(offset..end).ok_or(SafetyError::Bounds.into())
 }
 fn word(data: &[u8], declared: usize, offset: usize) -> Result<u16, Error> {
-    Ok(u16::from_le_bytes(
-        range(data, declared, offset, 2)?.try_into().unwrap(),
-    ))
+    Ok(crate::le::u16(range(data, declared, offset, 2)?, 0))
 }
 fn dword(data: &[u8], declared: usize, offset: usize) -> Result<u32, Error> {
-    Ok(u32::from_le_bytes(
-        range(data, declared, offset, 4)?.try_into().unwrap(),
-    ))
+    Ok(crate::le::u32(range(data, declared, offset, 4)?, 0))
 }
 fn write(data: &mut [u8], offset: usize, bytes: &[u8]) -> Result<(), Error> {
     let end = offset.checked_add(bytes.len()).ok_or(SafetyError::Bounds)?;
@@ -71,7 +67,7 @@ fn condition_value<R: Registers>(
             base + 3 + ((selector >> 10) & 0x3f) as usize * first_stride,
             13,
         )?;
-        let address = u32::from_le_bytes(definition[1..5].try_into().unwrap());
+        let address = crate::le::u32(definition, 1);
         let register = registers.read_selected(address).map_err(Error::Register)?;
         let start = (selector & 31) as u8;
         let end = ((selector >> 5) & 31) as u8;
@@ -129,7 +125,7 @@ fn find_patch_pointer(data: &[u8], declared: usize, bit: usize) -> Result<Option
         let pointer = if format == 6 {
             u16::from_le_bytes([entry[4], entry[5]]) as usize
         } else {
-            u32::from_le_bytes(entry[4..8].try_into().unwrap()) as usize
+            crate::le::u32(entry, 4) as usize
         };
         if range(data, declared, pointer, 28).is_ok() {
             return Ok(Some(pointer + 26));
@@ -162,16 +158,20 @@ pub fn transform<R: Registers>(
     // Original060207 aligns word writes downward; getters do not.
     write(data, pointer & !1, &[0, 0])?;
     write(data, 2, &[(patch >> 9) as u8])?;
-    if let Ok(header) = word(data, old, 0x18) {
-        if dword(data, old, header as usize)
-            .is_ok_and(|sig| [0x52494350, 0x5344504e, 0x53494752].contains(&sig))
-        {
-            write(
-                data,
-                (header as usize + 0x10) & !1,
-                &((patch >> 9) as u16).to_le_bytes(),
-            )?;
+    match word(data, old, 0x18) {
+        Ok(header) => {
+            if dword(data, old, header as usize)
+                .is_ok_and(|sig| [0x52494350, 0x5344504e, 0x53494752].contains(&sig))
+            {
+                write(
+                    data,
+                    (header as usize + 0x10) & !1,
+                    &((patch >> 9) as u16).to_le_bytes(),
+                )?;
+            }
         }
+        // No header at 0x18 means no RICR/SDPN/SIGR patch to relocate.
+        Err(source) => crate::note::dropped("src/nvidia/src/gpu/rom_transform.rs:161", source),
     }
     range(data, old, patch, 16)?;
     let base = patch + 16;
@@ -183,7 +183,7 @@ pub fn transform<R: Registers>(
         .ok_or(SafetyError::Bounds)?;
     loop {
         let header = range(data, old, record, 14)?;
-        let patch_bytes = u32::from_le_bytes(header[4..8].try_into().unwrap()) as usize;
+        let patch_bytes = crate::le::u32(header, 4) as usize;
         let last = header[8] & 2 != 0;
         let count = header[13] as usize;
         let conditions = record + 14 + header[11] as usize + header[12] as usize;
@@ -194,8 +194,8 @@ pub fn transform<R: Registers>(
         for index in 0..count {
             let condition = range(data, old, conditions + index * 9, 9)?;
             let id = condition[0];
-            let min = u32::from_le_bytes(condition[1..5].try_into().unwrap());
-            let max = u32::from_le_bytes(condition[5..9].try_into().unwrap());
+            let min = crate::le::u32(condition, 1);
+            let max = crate::le::u32(condition, 5);
             let value = condition_value(data, old, base, id, registers)?;
             if value < min || max < value {
                 accepted = false;

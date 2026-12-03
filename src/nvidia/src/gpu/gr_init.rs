@@ -224,7 +224,6 @@ pub enum Error<E> {
 }
 
 // The crate has no allocator; the geometry is returned by value.
-#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// `_nv033663rm` got through the geometry; status 0 as far as this module goes.
@@ -547,7 +546,7 @@ pub fn init_locked_into<I: Io>(
         geometry.grinfo_550 += record.gpc.tpc_count;
         // _nv033030rm -> GraphicsManager+1c8 _nv033986rm: the physical index
         // is the position of this GPC's bit in the fuse mask.
-        let mask: u32 = gpc_mask(io, bus)?.unwrap_or_default();
+        let mask: u32 = gpc_mask(io, bus)?.unwrap_or(0);
         if mask == 0 {
             return Ok(Err(INVALID_STATE));
         }

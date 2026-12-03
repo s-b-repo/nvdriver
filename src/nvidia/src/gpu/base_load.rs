@@ -305,7 +305,9 @@ fn init_gpu_4218<S: Services>(
     if state.gpu_e00 & 0x00ff_00ff == 0 {
         match services.control_2080017e(state.client_423c, state.subdevice_4244)? {
             Ok(value) => state.gpu_4218 = value,
-            Err(NOT_SUPPORTED) => {}
+            // 4218 stays 0 when the control is not supported, exactly as the
+            // original's missing-control path does.
+            Err(NOT_SUPPORTED) => return Ok(Ok(())),
             Err(status) => {
                 services.log(0x0c9c_1000, Some(0));
                 return Ok(Err(unknown(state, status)));

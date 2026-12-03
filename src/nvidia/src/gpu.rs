@@ -324,7 +324,9 @@ impl<B: Backend> Registry<B> {
     pub fn new(backend: B) -> Result<Self, Error> {
         let id = NEXT_REGISTRY
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |x| x.checked_add(1))
-            .map_err(|_| Error::Capacity)?;
+            .map_err(|source| {
+                crate::note::translated("src/nvidia/src/gpu.rs:308", Error::Capacity, source)
+            })?;
         Ok(Self {
             backend,
             id,
@@ -333,7 +335,9 @@ impl<B: Backend> Registry<B> {
         })
     }
     pub fn construct(&mut self, identity: Identity) -> Result<AdapterToken, Error> {
-        let slot = usize::try_from(identity.instance).map_err(|_| Error::InvalidIndex)?;
+        let slot = usize::try_from(identity.instance).map_err(|source| {
+            crate::note::translated("src/nvidia/src/gpu.rs:317", Error::InvalidIndex, source)
+        })?;
         if slot >= MAX_ADAPTERS {
             return Err(Error::InvalidIndex);
         }
@@ -399,21 +403,28 @@ impl<B: Backend> Registry<B> {
     }
     pub fn phase(&self, t: AdapterToken) -> Result<Phase, Error> {
         self.validate(t)?;
-        Ok(self.slots[t.slot].as_ref().unwrap().phase)
+        Ok(self.slots[t.slot].as_ref().ok_or(Error::Stale)?.phase)
     }
     pub fn visible(&self, t: AdapterToken, context_slot5: bool) -> Result<bool, Error> {
         self.validate(t)?;
-        Ok(context_slot5 || self.slots[t.slot].as_ref().unwrap().visible_outside_context)
+        Ok(context_slot5
+            || self.slots[t.slot]
+                .as_ref()
+                .ok_or(Error::Stale)?
+                .visible_outside_context)
     }
     /// Explicit backend-established flag corresponding to original object+0x90d.
     pub fn set_context_visibility(&mut self, t: AdapterToken, visible: bool) -> Result<(), Error> {
         self.validate(t)?;
-        self.slots[t.slot].as_mut().unwrap().visible_outside_context = visible;
+        self.slots[t.slot]
+            .as_mut()
+            .ok_or(Error::Stale)?
+            .visible_outside_context = visible;
         Ok(())
     }
     pub fn initialize(&mut self, t: AdapterToken) -> Result<(), Error> {
         self.validate(t)?;
-        let a = self.slots[t.slot].as_mut().unwrap();
+        let a = self.slots[t.slot].as_mut().ok_or(Error::Stale)?;
         if a.phase != Phase::Constructed {
             return Err(Error::WrongPhase);
         }
@@ -425,7 +436,7 @@ impl<B: Backend> Registry<B> {
     }
     pub fn remove(&mut self, t: AdapterToken) -> Result<(), Error> {
         self.validate(t)?;
-        let mut a = self.slots[t.slot].take().unwrap();
+        let mut a = self.slots[t.slot].take().ok_or(Error::Stale)?;
         if a.phase == Phase::Ready {
             self.backend.shutdown_hardware(&mut a.gpu);
         }
@@ -450,7 +461,7 @@ impl<B: Backend> Drop for Registry<B> {
                     generation: a.generation,
                     registry: self.id,
                 };
-                let _ = self.remove(t);
+                crate::discard::status(self.remove(t));
             }
         }
     }

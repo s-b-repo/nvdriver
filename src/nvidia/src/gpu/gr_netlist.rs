@@ -23,7 +23,7 @@ pub struct Netlist<'a> {
     count: u32,
 }
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 impl<'a> Netlist<'a> {
     pub fn parse(bytes: &'a [u8], limits: Limits) -> Result<Self, Error> {

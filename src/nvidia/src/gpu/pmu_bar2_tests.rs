@@ -552,7 +552,13 @@ impl Io for Recorder {
                 address,
                 bytes: 0x1000,
             })
-            .map_err(|_| NvStatus::INVALID_ARGUMENT)
+            .map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/pmu_bar2_tests.rs:555",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })
     }
     fn unbind(&mut self) -> Result<NvStatus, NvStatus> {
         self.unbound += 1;

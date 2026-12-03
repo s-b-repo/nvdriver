@@ -30,10 +30,10 @@ pub fn set_hold<B: RegisterIo>(io: &mut B, hold: bool) -> Result<(), Failure> {
             phase: Phase::WriteAttempted,
         })?;
     for completed in 0..10 {
-        let _ = io.read32(REGISTER).map_err(|status| Failure {
+        crate::discard::status(io.read32(REGISTER).map_err(|status| Failure {
             status,
             phase: Phase::Readbacks { completed },
-        })?;
+        })?);
     }
     Ok(())
 }

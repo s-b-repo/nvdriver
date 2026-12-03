@@ -427,22 +427,26 @@ pub fn parse_pwr_channel_status(
 /// Matches `_nv050374rm` (`0x6a5c190`) and `_nv050960rm` (`0x6a5c670`) exactly.
 pub fn init_hw_idle_counters<R: RegisterIo>(regs: &mut R) {
     // Counter 0: total reference cycles (always counting).
-    let _ = regs.write32(PMU_IDLE_MASK_BASE, 0);
-    let _ = regs.write32(PMU_IDLE_CTRL_BASE, PMU_IDLE_CTRL_ALWAYS);
-    let _ = regs.write32(PMU_IDLE_COUNT_BASE, PMU_IDLE_COUNT_RESET);
+    crate::discard::status(regs.write32(PMU_IDLE_MASK_BASE, 0));
+    crate::discard::status(regs.write32(PMU_IDLE_CTRL_BASE, PMU_IDLE_CTRL_ALWAYS));
+    crate::discard::status(regs.write32(PMU_IDLE_COUNT_BASE, PMU_IDLE_COUNT_RESET));
 
     // Counter 1: GR / Compute busy cycles.
-    let _ = regs.write32(PMU_IDLE_MASK_BASE + PMU_IDLE_STRIDE, IDLE_MASK_GR);
-    let _ = regs.write32(PMU_IDLE_CTRL_BASE + PMU_IDLE_STRIDE, PMU_IDLE_CTRL_BUSY);
-    let _ = regs.write32(PMU_IDLE_COUNT_BASE + PMU_IDLE_STRIDE, PMU_IDLE_COUNT_RESET);
+    crate::discard::status(regs.write32(PMU_IDLE_MASK_BASE + PMU_IDLE_STRIDE, IDLE_MASK_GR));
+    crate::discard::status(regs.write32(PMU_IDLE_CTRL_BASE + PMU_IDLE_STRIDE, PMU_IDLE_CTRL_BUSY));
+    crate::discard::status(
+        regs.write32(PMU_IDLE_COUNT_BASE + PMU_IDLE_STRIDE, PMU_IDLE_COUNT_RESET),
+    );
 
     // Counter 2: FB / LTC memory busy cycles.
-    let _ = regs.write32(PMU_IDLE_MASK_BASE + 2 * PMU_IDLE_STRIDE, IDLE_MASK_FB);
-    let _ = regs.write32(PMU_IDLE_CTRL_BASE + 2 * PMU_IDLE_STRIDE, PMU_IDLE_CTRL_BUSY);
-    let _ = regs.write32(
+    crate::discard::status(regs.write32(PMU_IDLE_MASK_BASE + 2 * PMU_IDLE_STRIDE, IDLE_MASK_FB));
+    crate::discard::status(
+        regs.write32(PMU_IDLE_CTRL_BASE + 2 * PMU_IDLE_STRIDE, PMU_IDLE_CTRL_BUSY),
+    );
+    crate::discard::status(regs.write32(
         PMU_IDLE_COUNT_BASE + 2 * PMU_IDLE_STRIDE,
         PMU_IDLE_COUNT_RESET,
-    );
+    ));
 }
 
 #[inline]
@@ -465,12 +469,14 @@ pub fn sample_hw_idle_utilization<R: RegisterIo>(regs: &mut R) -> Option<(u32, u
     }
 
     // Reset all three counters for the next 1 Hz window (`_nv050960rm`).
-    let _ = regs.write32(PMU_IDLE_COUNT_BASE, PMU_IDLE_COUNT_RESET);
-    let _ = regs.write32(PMU_IDLE_COUNT_BASE + PMU_IDLE_STRIDE, PMU_IDLE_COUNT_RESET);
-    let _ = regs.write32(
+    crate::discard::status(regs.write32(PMU_IDLE_COUNT_BASE, PMU_IDLE_COUNT_RESET));
+    crate::discard::status(
+        regs.write32(PMU_IDLE_COUNT_BASE + PMU_IDLE_STRIDE, PMU_IDLE_COUNT_RESET),
+    );
+    crate::discard::status(regs.write32(
         PMU_IDLE_COUNT_BASE + 2 * PMU_IDLE_STRIDE,
         PMU_IDLE_COUNT_RESET,
-    );
+    ));
 
     let total = raw_total & PMU_IDLE_COUNT_MASK;
     let denom = total / 100;
@@ -534,10 +540,7 @@ mod tests {
         init_pwr_monitor_status_rpc(&mut rpc, 0x81);
         assert_eq!(rpc[1], UNIT_PMGR);
         assert_eq!(rpc[2], FUNC_PWR_MONITOR_GET_STATUS);
-        assert_eq!(
-            u32::from_le_bytes(rpc[0x10..0x14].try_into().unwrap()),
-            0x81
-        );
+        assert_eq!(crate::le::u32(&rpc, 0x10), 0x81);
 
         // Populate channel 7 (TOTAL_BOARD): 245,500 mW, 12,000,000 uV, 20,458 mA.
         let ch7 = 0x14 + 7 * PWR_CHANNEL_STATUS_BYTES;

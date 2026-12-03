@@ -89,7 +89,6 @@ const ORIGINAL_BOOT_ROWS:&[(u32,u32,u32,u8,u32,u32,u64)]=&[
 /// REA-verified Maxwell/Pascal HAL profile rows:
 /// (hal_index, arch, impl_id, mmu_ver, sparse, acr_bundle_offset, pmu_pri_reset, rl_bytes, max_channels)
 #[rustfmt::skip]
-#[allow(clippy::type_complexity)]
 const ORIGINAL_MAXWELL_PASCAL_PROFILES: &[(u32, u8, u8, u8, bool, u32, bool, u8, u32)] = &[
     (0x18, 0x11, 0x07, 1, false, 0x0000_0000, false, 8, 0x0800), // GM107
     (0x19, 0x11, 0x08, 1, false, 0x0000_0000, false, 8, 0x0800), // GM108

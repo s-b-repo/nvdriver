@@ -294,7 +294,6 @@ pub trait TimerServices {
         objuvm_218: &mut u64,
     ) -> Result<ExecutedStatus, NvStatus>;
     /// `KernelHwpm InitUnlocked` (`_nv041551rm`): initializes PMA stream counts, apertures, and events.
-    #[allow(clippy::too_many_arguments)]
     fn khwpm_init_unlocked_calls(
         &mut self,
         khwpm_118: &mut u32,
@@ -321,7 +320,6 @@ pub trait TimerServices {
     /// `Pmgr Load` (`_nv051783rm`): loads PMGR sensors, power devices, policies, and GPIO/I2C state.
     fn pmgr_load_calls(&mut self) -> Result<ExecutedStatus, NvStatus>;
     /// `Nvlink Load` (`_nv047699rm`): discovers and initializes the 6 GV100 NVLink links and state masks.
-    #[allow(clippy::too_many_arguments)]
     fn nvlink_load_calls(
         &mut self,
         nvlink_c70: &mut u64,
@@ -340,7 +338,6 @@ pub trait TimerServices {
     /// `OBJACR PreInitLocked` (`_nv016961rm`): calls `+0x108`, `+0x118`, `+0x100`, and `+0x130(0)`.
     fn objacr_pre_init_locked_calls(&mut self) -> Result<ExecutedStatus, NvStatus>;
     /// `Perf InitLocked` (`_nv050986rm`): initializes P-state limits, perf tables, and PMU perf state.
-    #[allow(clippy::too_many_arguments)]
     fn perf_init_locked_calls(
         &mut self,
         perf_35d: &mut u8,
@@ -468,7 +465,7 @@ pub fn kperf_init_locked<S: TimerServices>(services: &mut S) -> Result<ExecutedS
 /// `_nv042121rm` (`KernelPerf Load`): calls `KernelPerf+0x100`, then `_nv051132rm`
 /// if `GPU+0x94d == 0` and `SYS+0x220 != 0`, returning `NV_OK`.
 pub fn kperf_load<S: TimerServices>(services: &mut S) -> Result<ExecutedStatus, NvStatus> {
-    let _ = services.kperf_call_100()?;
+    crate::discard::status(services.kperf_call_100()?);
     if services.sys_220_present()? {
         services.kperf_nv051132_if_enabled()?;
     }

@@ -10,8 +10,13 @@ impl ClockManagerSnapshot {
     pub fn decode_original_layout(clock: &[u8]) -> Result<Self, NvStatus> {
         let b = clock.get(0x8a0..0x8a8).ok_or(NvStatus::INVALID_ARGUMENT)?;
         Ok(Self {
-            pool_present: u64::from_le_bytes(b.try_into().map_err(|_| NvStatus::INVALID_ARGUMENT)?)
-                != 0,
+            pool_present: u64::from_le_bytes(b.try_into().map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/gv100_error_init.rs:13",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?) != 0,
         })
     }
 }
@@ -91,7 +96,7 @@ fn clock_prepare<B: LoadIo>(io: &mut B, p: &LoadInputs) -> Result<(), NvStatus> 
         return Ok(());
     };
     // Selected +1c0=_nv020163 ignores the executed +1e0 status, including65.
-    let _ = stop_clock(io)?;
+    crate::discard::status(stop_clock(io)?);
     clear_if_set(io, 0x1371c8, 0x10030003)?;
     clear_if_set(io, 0x1371cc, 0x10030003)?;
     // +1e8=_nv021132 is return-only in this selected chip HAL.
@@ -114,9 +119,9 @@ pub fn initialize<B: LoadIo>(
 ) -> Result<NvStatus, NvStatus> {
     if !p.gpu_4de4 {
         s.error.bif_9f0 = 0x32a; // +568=_nv017383
-        let _ = io.read32(0x88088)?;
+        crate::discard::status(io.read32(0x88088)?);
         if s.error.bif_994 > 1 {
-            let _ = io.read32(0x8a088)?;
+            crate::discard::status(io.read32(0x8a088)?);
         }
         let value = io.read32(0x8c384)?;
         if value & 1 == 0 {

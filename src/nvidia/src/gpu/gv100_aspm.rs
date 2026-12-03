@@ -109,11 +109,11 @@ fn apply<B: LoadIo>(io: &mut B, p: &LoadInputs, s: &mut LoadState) -> Result<(),
                 // This primitive must own/serialize the upstream policy and
                 // retain its target reference; the Linux read-only adapter
                 // deliberately does not implement unowned upstream writes.
-                let _ = io.write_owned_upstream_config32(
+                crate::discard::status(io.write_owned_upstream_config32(
                     port.address,
                     offset,
                     if change.enabled { old | 2 } else { old & !2 },
-                )?;
+                )?);
             }
         }
     }
@@ -135,11 +135,11 @@ fn schedule<B: LoadIo>(io: &mut B, p: &LoadInputs) -> Result<(), NvStatus> {
     let Some(deadline_ns) = now.checked_add(1_000_000_000) else {
         return Ok(());
     };
-    let _ = io.arm_owned_bif_policy_callback(ScheduleRequest {
+    crate::discard::status(io.arm_owned_bif_policy_callback(ScheduleRequest {
         deadline_ns,
         parameter5: 1,
         parameter6: 0,
-    })?;
+    })?);
     Ok(())
 }
 /// Original _nv017073 entry, not an indication the deferred policy has run.

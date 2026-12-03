@@ -178,7 +178,13 @@ impl<'a> StallRoutes<'a> {
         for (index, slot) in slots.iter_mut().enumerate() {
             let selector = Selector::Index(index as u32);
             let index = translate(records, selector, Column::MC_ENGINE)?.value;
-            let id = u16::try_from(index).map_err(|_| NvStatus::INVALID_ARGUMENT)?;
+            let id = u16::try_from(index).map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/gv100_stall_routes.rs:181",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?;
             let engine = Engine::new(id)?;
             let descriptor = translate(records, selector, Column::DESCRIPTOR)?.value;
             let vector = match bound_engine(descriptor)? {

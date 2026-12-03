@@ -1967,22 +1967,10 @@ mod tests {
                 hal.bind_boot(&mut backend, boot0, boot42, soc),
                 Ok(NvStatus(status))
             );
-            assert_eq!(
-                u32::from_le_bytes(backend.bytes[0xde0..0xde4].try_into().unwrap()),
-                boot0
-            );
-            assert_eq!(
-                u32::from_le_bytes(backend.bytes[0xde4..0xde8].try_into().unwrap()),
-                boot42
-            );
-            assert_eq!(
-                u32::from_le_bytes(backend.bytes[0x9e8..0x9ec].try_into().unwrap()),
-                index
-            );
-            assert_eq!(
-                u64::from_le_bytes(backend.bytes[0x1e68..0x1e70].try_into().unwrap()),
-                pointer
-            );
+            assert_eq!(crate::le::u32(&backend.bytes, 0xde0), boot0);
+            assert_eq!(crate::le::u32(&backend.bytes, 0xde4), boot42);
+            assert_eq!(crate::le::u32(&backend.bytes, 0x9e8), index);
+            assert_eq!(crate::le::u64(&backend.bytes, 0x1e68), pointer);
             assert_eq!(
                 backend.offsets,
                 if status == 0 {

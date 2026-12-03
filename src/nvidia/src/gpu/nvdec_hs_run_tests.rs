@@ -457,7 +457,7 @@ fn range_write_and_vpr_index() {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 /// Descriptor, bundle, tag, decoded size, flags, stored bytes.

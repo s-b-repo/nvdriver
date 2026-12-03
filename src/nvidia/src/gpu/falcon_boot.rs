@@ -161,13 +161,16 @@ impl<B: BootIo> Bootstrap<B> {
         }
         let privileged = self.io.engine().privileged;
         self.bootloader = Some(self.io.bootloader().map_err(Error::Service)?);
-        let bootloader = self.bootloader.as_ref().unwrap();
+        let bootloader = self
+            .bootloader
+            .as_ref()
+            .ok_or(Error::Bootloader(falcon_imem::Error::Empty))?;
         let metadata = B::metadata(bootloader);
         let code = B::code(bootloader);
         let header = metadata
             .get(..16)
             .ok_or(Error::Bootloader(falcon_imem::Error::Bounds))?;
-        let bytes = u32::from_le_bytes(header[12..16].try_into().unwrap());
+        let bytes = crate::le::u32(header, 12);
         if bytes & 255 != 0 {
             return Err(Error::Service(ServiceError::Executed(NvStatus(0x40))));
         }
@@ -198,17 +201,29 @@ impl<B: BootIo> Bootstrap<B> {
         self.io.write32(4, 0).map_err(Error::Register)?;
         self.io.engine().second_mapping = false;
         self.ownership.vm = Some(self.io.create_vm().map_err(Error::Service)?);
-        self.ownership.image = Some(
-            self.io
-                .map_image(self.ownership.vm.as_mut().unwrap(), image)
-                .map_err(Error::Service)?,
+        let vm = self
+            .ownership
+            .vm
+            .as_mut()
+            .ok_or(Error::OwnershipIncomplete)?;
+        self.ownership.image = Some(self.io.map_image(vm, image).map_err(Error::Service)?);
+        let address = B::mapped_address(
+            self.ownership
+                .image
+                .as_ref()
+                .ok_or(Error::OwnershipIncomplete)?,
         );
-        let address = B::mapped_address(self.ownership.image.as_ref().unwrap());
         descriptor[0x24..0x2c].copy_from_slice(&address.to_le_bytes());
-        let data = u64::from_le_bytes(descriptor[0x40..0x48].try_into().unwrap());
+        let data = crate::le::u64(descriptor, 0x40);
         descriptor[0x40..0x48].copy_from_slice(&data.wrapping_add(address).to_le_bytes());
         self.io
-            .bind_instance(self.ownership.vm.as_mut().unwrap(), 1)
+            .bind_instance(
+                self.ownership
+                    .vm
+                    .as_mut()
+                    .ok_or(Error::OwnershipIncomplete)?,
+                1,
+            )
             .map_err(Error::Unavailable)?;
         if !self.io.engine().virtual_dma {
             self.io.write32(0x10c, 0).map_err(Error::Register)?;

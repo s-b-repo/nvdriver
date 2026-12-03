@@ -91,7 +91,13 @@ fn read64(bytes: &[u8], offset: usize) -> Result<u64, NvStatus> {
             .get(offset..end)
             .ok_or(NvStatus::INVALID_ARGUMENT)?
             .try_into()
-            .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
+            .map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_inputs.rs:94",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?,
     ))
 }
 fn read32(bytes: &[u8], offset: usize) -> Result<u32, NvStatus> {
@@ -101,7 +107,13 @@ fn read32(bytes: &[u8], offset: usize) -> Result<u32, NvStatus> {
             .get(offset..end)
             .ok_or(NvStatus::INVALID_ARGUMENT)?
             .try_into()
-            .map_err(|_| NvStatus::INVALID_ARGUMENT)?,
+            .map_err(|source| {
+                crate::note::mapped(
+                    "src/nvidia/src/gpu/clock_inputs.rs:104",
+                    NvStatus::INVALID_ARGUMENT,
+                    source,
+                )
+            })?,
     ))
 }
 /// Real borrowed MemorySystem object; all untouched memory remains caller owned.

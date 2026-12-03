@@ -902,7 +902,6 @@ impl FbLayout {
 
     /// Fills `m` (zeroed) as the `GspFwWprMeta` for Booter Load, with the system-memory addresses of the radix3
     /// image, the bootloader and the signature (in place: the structure is 256 bytes).
-    #[allow(clippy::too_many_arguments)]
     pub fn fill_wpr_meta(
         &self,
         m: &mut GspFwWprMeta,

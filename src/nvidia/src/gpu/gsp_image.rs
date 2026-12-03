@@ -403,7 +403,13 @@ impl<'a> GspFirmware<'a> {
         if bytes[4] != ELFCLASS64 || bytes[5] != ELFDATA2LSB {
             return Err(Error::UnsupportedElf);
         }
-        let shoff = usize::try_from(u64_le(bytes, 40)).map_err(|_| Error::BadSectionTable)?;
+        let shoff = usize::try_from(u64_le(bytes, 40)).map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/gsp_image.rs:356",
+                Error::BadSectionTable,
+                source,
+            )
+        })?;
         let shentsize = usize::from(u16_le(bytes, 58));
         let shnum = usize::from(u16_le(bytes, 60));
         let shstrndx = usize::from(u16_le(bytes, 62));
@@ -427,10 +433,20 @@ impl<'a> GspFirmware<'a> {
             if sh_type == 0 || sh_type == 8 {
                 continue;
             }
-            let off =
-                usize::try_from(u64_le(bytes, hdr + 24)).map_err(|_| Error::BadSectionBounds)?;
-            let sz =
-                usize::try_from(u64_le(bytes, hdr + 32)).map_err(|_| Error::BadSectionBounds)?;
+            let off = usize::try_from(u64_le(bytes, hdr + 24)).map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/gpu/gsp_image.rs:381",
+                    Error::BadSectionBounds,
+                    source,
+                )
+            })?;
+            let sz = usize::try_from(u64_le(bytes, hdr + 32)).map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/gpu/gsp_image.rs:383",
+                    Error::BadSectionBounds,
+                    source,
+                )
+            })?;
             let end = off.checked_add(sz).ok_or(Error::BadSectionBounds)?;
             if end > bytes.len() {
                 return Err(Error::BadSectionBounds);

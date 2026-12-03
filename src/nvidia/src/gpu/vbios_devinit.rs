@@ -102,7 +102,10 @@ fn expansion_rom_map(rom: &[u8]) -> (usize, usize) {
     {
         let pcir_rel = match rd16(rom, off + 0x18) {
             Ok(v) => v as usize,
-            Err(_) => break,
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/vbios_devinit.rs:100", source);
+                break;
+            }
         };
         let Some(pcir) = off.checked_add(pcir_rel) else {
             break;
@@ -112,7 +115,10 @@ fn expansion_rom_map(rom: &[u8]) -> (usize, usize) {
         }
         let img_len = match rd16(rom, pcir + 0x10) {
             Ok(v) => (v as usize) * 512,
-            Err(_) => break,
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/vbios_devinit.rs:109", source);
+                break;
+            }
         };
         let ctype = rom[pcir + 0x14];
         let ind = rom[pcir + 0x15];
@@ -767,7 +773,7 @@ pub fn inforom_unpack_object(fmt: &[u8], packed: &[u8], out: &mut [u8]) -> Resul
                             out[oi..oi + 8].copy_from_slice(s);
                             oi += 8;
                         }
-                        _ => unreachable!(),
+                        _ => return Err(NvStatus(0x44)),
                     }
                 }
             }
@@ -1152,32 +1158,14 @@ mod tests {
         assert_eq!(packed.sec_code_size, 0x5300);
 
         let desc = build_pmu_bl_desc(&packed, 0x1_2345_6000, 0x2_3456_7000);
-        assert_eq!(u32::from_le_bytes(desc[0x20..0x24].try_into().unwrap()), 4);
-        assert_eq!(
-            u64::from_le_bytes(desc[0x24..0x2c].try_into().unwrap()),
-            0x1_2345_6000
-        );
-        assert_eq!(u32::from_le_bytes(desc[0x2c..0x30].try_into().unwrap()), 0);
-        assert_eq!(
-            u32::from_le_bytes(desc[0x30..0x34].try_into().unwrap()),
-            0x200
-        );
-        assert_eq!(
-            u32::from_le_bytes(desc[0x34..0x38].try_into().unwrap()),
-            0x200
-        );
-        assert_eq!(
-            u32::from_le_bytes(desc[0x38..0x3c].try_into().unwrap()),
-            0x5300
-        );
-        assert_eq!(
-            u64::from_le_bytes(desc[0x40..0x48].try_into().unwrap()),
-            0x2_3456_7000
-        );
-        assert_eq!(
-            u32::from_le_bytes(desc[0x48..0x4c].try_into().unwrap()),
-            0x5500
-        );
+        assert_eq!(crate::le::u32(&desc, 0x20), 4);
+        assert_eq!(crate::le::u64(&desc, 0x24), 0x1_2345_6000);
+        assert_eq!(crate::le::u32(&desc, 0x2c), 0);
+        assert_eq!(crate::le::u32(&desc, 0x30), 0x200);
+        assert_eq!(crate::le::u32(&desc, 0x34), 0x200);
+        assert_eq!(crate::le::u32(&desc, 0x38), 0x5300);
+        assert_eq!(crate::le::u64(&desc, 0x40), 0x2_3456_7000);
+        assert_eq!(crate::le::u32(&desc, 0x48), 0x5500);
     }
 
     fn finalize_inforom(buf: &mut [u8], tag: &[u8; 3], ver: u8, subver: u8) {

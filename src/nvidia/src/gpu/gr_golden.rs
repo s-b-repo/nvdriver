@@ -215,10 +215,10 @@ pub fn ctxsw_reset<I: Io>(io: &mut I) -> NvStatus {
     // Slot +0x11a0 (_nv033330rm): ctxsw reset pulse (3 us + readback each).
     io.write32(FECS_CTXSW_RESET_CTL, 0x70);
     io.delay_us(3);
-    let _ = io.read32(FECS_CTXSW_RESET_CTL);
+    crate::discard::status(io.read32(FECS_CTXSW_RESET_CTL));
     io.write32(FECS_CTXSW_RESET_CTL, 0x770);
     io.delay_us(3);
-    let _ = io.read32(FECS_CTXSW_RESET_CTL);
+    crate::discard::status(io.read32(FECS_CTXSW_RESET_CTL));
 
     // Slot +0x1240(0) (_nv031731rm): clear force-clock bit 4 + readback.
     let mut cleanup_ok = true;
@@ -551,7 +551,7 @@ pub fn replay_init_lists<I: Io>(
 
     // Save & clear 0x404154.
     let saved_404154 = io.read32(FE_CTXSW_HALT_REG);
-    let _ = io.read32(FE_CTXSW_HALT_REG);
+    crate::discard::status(io.read32(FE_CTXSW_HALT_REG));
     io.write32(FE_CTXSW_HALT_REG, 0);
 
     // Row 9 & 10: `_nv033774rm(..., 0)` global CBs + `_nv031689rm` per-PPC CBs.

@@ -191,7 +191,10 @@ pub fn scan_inforom_from_bytes(rom: &[u8]) -> LiveInfoRom {
 
     let dir = match parse_inforom_directory(&rom[dir_base..]) {
         Ok(d) => d,
-        Err(_) => return info,
+        Err(source) => {
+            crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:175", source);
+            return info;
+        }
     };
 
     info.valid = true;
@@ -205,41 +208,48 @@ pub fn scan_inforom_from_bytes(rom: &[u8]) -> LiveInfoRom {
         if obj_off + 8 <= rom.len() {
             let slice = &rom[obj_off..];
             match &entry.object_type {
-                b"IMG" => {
-                    if let Ok(v) = parse_inforom_img(slice) {
-                        info.img = Some(v);
+                b"IMG" => match parse_inforom_img(slice) {
+                    Ok(v) => info.img = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:190", source)
                     }
-                }
-                b"OBD" => {
-                    if let Ok(v) = parse_inforom_obd(slice) {
-                        info.obd = Some(v);
+                },
+                b"OBD" => match parse_inforom_obd(slice) {
+                    Ok(v) => info.obd = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:196", source)
                     }
-                }
-                b"OEM" => {
-                    if let Ok(v) = parse_inforom_oem(slice) {
-                        info.oem = Some(v);
+                },
+                b"OEM" => match parse_inforom_oem(slice) {
+                    Ok(v) => info.oem = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:201", source)
                     }
-                }
-                b"ECC" => {
-                    if let Ok(v) = parse_inforom_ecc(slice) {
-                        info.ecc = Some(v);
+                },
+                b"ECC" => match parse_inforom_ecc(slice) {
+                    Ok(v) => info.ecc = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:206", source)
                     }
-                }
-                b"PBL" => {
-                    if let Ok(v) = parse_inforom_pbl(slice) {
-                        info.pbl = Some(v);
+                },
+                b"PBL" => match parse_inforom_pbl(slice) {
+                    Ok(v) => info.pbl = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:211", source)
                     }
-                }
-                b"RRL" => {
-                    if let Ok(v) = parse_inforom_rrl(slice) {
-                        info.rrl = Some(v);
+                },
+                b"RRL" => match parse_inforom_rrl(slice) {
+                    Ok(v) => info.rrl = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:216", source)
                     }
-                }
-                b"PWR" => {
-                    if let Ok(v) = parse_inforom_pwr(slice) {
-                        info.pwr = Some(v);
+                },
+                b"PWR" => match parse_inforom_pwr(slice) {
+                    Ok(v) => info.pwr = Some(v),
+                    Err(source) => {
+                        crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:221", source)
                     }
-                }
+                },
                 b"BBX" => {
                     let sz = u16::from_le_bytes([slice[5], slice[6]]) as usize;
                     if &slice[0..3] == b"BBX"
@@ -272,7 +282,10 @@ pub fn read_prom_bytes<R: RegisterIo>(regs: &mut R, prom_offset: usize, out: &mu
         let word_off = (prom_offset + i) & !3usize;
         let word = match regs.read32((NV_PROM_DATA_BASE + word_off) as u32) {
             Ok(w) => w,
-            Err(_) => return false,
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/inforom_spi.rs:259", source);
+                return false;
+            }
         };
         let bytes = word.to_le_bytes();
         let lane = (prom_offset + i) & 3usize;

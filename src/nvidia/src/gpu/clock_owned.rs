@@ -111,7 +111,13 @@ impl ClockManagerSeed {
         let raw = clock
             .get(0x1300..0x1304)
             .ok_or(BuildError::ShortClockManager)?;
-        let value = u32::from_le_bytes(raw.try_into().map_err(|_| BuildError::ShortClockManager)?);
+        let value = u32::from_le_bytes(raw.try_into().map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/clock_owned.rs:114",
+                BuildError::ShortClockManager,
+                source,
+            )
+        })?);
         Ok(Self {
             owner,
             pll_settle_time_1300: NonZeroU32::new(value)
@@ -223,7 +229,13 @@ impl<'a, B: Services> Registry<'a, B> {
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
                 (n <= u16::MAX as u32).then_some(n + 1)
             })
-            .map_err(|_| BuildError::NamespaceExhausted)?;
+            .map_err(|source| {
+                crate::note::translated(
+                    "src/nvidia/src/gpu/clock_owned.rs:226",
+                    BuildError::NamespaceExhausted,
+                    source,
+                )
+            })?;
         let owner = services.owner_key();
         let mut registry = Self {
             slots,
@@ -236,7 +248,7 @@ impl<'a, B: Services> Registry<'a, B> {
         };
         // NonZero PLL-settle-time seed is intentionally not replaced with an invented
         // initialized PLL policy; it is an actual caller prerequisite.
-        let _ = embedded.pll_settle_time_1300;
+        _ = embedded.pll_settle_time_1300;
         for level in 0..8_u8 {
             let parent = if level == 0 {
                 Parent::Absent
@@ -337,17 +349,14 @@ impl<'a, B: Services> Registry<'a, B> {
         let index = self.index(id)?;
         self.slots[index].entry.as_mut().ok_or(NvStatus(0x40))
     }
-    fn object_id(&self, index: usize) -> ObjectId {
-        ObjectId(
-            NonZeroU32::new((self.namespace << 16) | (index as u32 + 1))
-                .expect("validated namespace/capacity"),
-        )
+    fn object_id(&self, index: usize) -> Option<ObjectId> {
+        NonZeroU32::new((self.namespace << 16) | (index as u32 + 1)).map(ObjectId)
     }
     pub fn find(&self, location: Location) -> Option<ObjectId> {
         self.slots[..self.len]
             .iter()
             .position(|s| s.entry.as_ref().is_some_and(|e| e.location == location))
-            .map(|i| self.object_id(i))
+            .and_then(|i| self.object_id(i))
     }
     pub fn snapshot(&self, id: ObjectId) -> Result<Snapshot, NvStatus> {
         let index = self.index(id)?;
@@ -400,7 +409,7 @@ impl<'a, B: Services> Registry<'a, B> {
         };
         let h = header(template).ok_or(BuildError::MissingParent)?;
         let index = self.len;
-        let id = self.object_id(index);
+        let id = self.object_id(index).ok_or(BuildError::Capacity)?;
         self.slots[index].entry = Some(Entry {
             location,
             kind,
@@ -658,7 +667,7 @@ mod tests {
         mix(hash, registry.len() as u32);
         mix(hash, reads);
         for i in 0..registry.len() {
-            let s = registry.snapshot(registry.object_id(i)).unwrap();
+            let s = registry.snapshot(registry.object_id(i).unwrap()).unwrap();
             assert!(s.complete);
             mix(
                 hash,
@@ -719,7 +728,7 @@ mod tests {
                 assert_eq!(registry.services.reads, [0x101000]);
                 snapshot(&registry, &mut hash, 1);
                 for i in 0..registry.len() {
-                    let id = registry.object_id(i);
+                    let id = registry.object_id(i).expect("live object id");
                     registry.deactivate(id).unwrap();
                 }
                 snapshot(&registry, &mut hash, 1);

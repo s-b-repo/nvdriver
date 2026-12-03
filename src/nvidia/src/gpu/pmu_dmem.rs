@@ -24,7 +24,13 @@ fn open_port(
     length: usize,
     increment: u32,
 ) -> Result<bool, NvStatus> {
-    let length = u32::try_from(length).map_err(|_| INVALID_ARGUMENT)?;
+    let length = u32::try_from(length).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmu_dmem.rs:27",
+            INVALID_ARGUMENT,
+            source,
+        )
+    })?;
     let end = offset.checked_add(length).ok_or(INVALID_ARGUMENT)?;
     if offset & 3 != 0 || length == 0 || end > 0x10000 {
         return Err(INVALID_ARGUMENT);
@@ -97,8 +103,11 @@ pub(super) fn read_dmem(
     let protected = open_port(registers, offset, bytes.len(), AUTO_READ)?;
     for chunk in bytes.chunks_mut(4) {
         let word = registers.read32(DMEM_DATA)?.to_le_bytes();
-        if let Ok(full_word) = <&mut [u8; 4]>::try_from(&mut *chunk) {
-            *full_word = word;
+        match <&mut [u8; 4]>::try_from(&mut *chunk) {
+            Ok(full_word) => *full_word = word,
+            // The short tail is written byte-wise below; a failed conversion is
+            // the tail case, not a malformed transfer.
+            Err(source) => crate::note::dropped("src/nvidia/src/gpu/pmu_dmem.rs:106", source),
         }
         check_port(registers, protected)?;
         if chunk.len() != 4 {

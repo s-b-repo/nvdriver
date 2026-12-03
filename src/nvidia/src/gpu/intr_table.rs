@@ -345,7 +345,7 @@ fn build_with_rows<S: Services>(
     }
     // The failure branch of Intr+318 (line 0x46e) cannot be taken with
     // the GV100 binding.
-    let _ = static_rows_318();
+    crate::discard::status(static_rows_318());
     let first = services.table_len()?;
     let status = if flags & FLAG_STALL != 0 && state.intr_3f8 != 0 {
         services.print(MODULE_INTR, 0x2e3, None);

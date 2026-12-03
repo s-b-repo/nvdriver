@@ -115,7 +115,10 @@ pub fn construct_engine<S: ConstructServices>(
             state.bus_5e4 = value;
             state.bus_5e8 = 1;
         }
-        Err(_) => state.bus_5e8 = 0,
+        Err(source) => {
+            crate::note::dropped("src/nvidia/src/gpu/bus_stage.rs:118", source);
+            state.bus_5e8 = 0
+        }
     }
     Ok((state, NvStatus::OK))
 }

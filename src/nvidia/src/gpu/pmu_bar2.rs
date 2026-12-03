@@ -786,7 +786,7 @@ impl Space {
         self.removed = false;
         bar2_setup::flush_page_read(io, plan).map_err(status)?;
         // The original's unmap does not pass the root update's status on.
-        let _ = unbound;
+        _ = unbound;
         Ok(NvStatus::OK)
     }
 

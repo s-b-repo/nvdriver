@@ -27,7 +27,6 @@ const TRACED_BLOB_SHA256: &str = "7f2d488e69f0222156762555478b31f5a9b255b0706d51
 /// (target/trace/b3-bar12-rle.txt, full-trace lines 32454338 to 32649867):
 /// per client the header copy, the LSB header copy, the boot descriptor copy
 /// if any, and the image stores with the SHA-256 of the stored bytes.
-#[allow(clippy::type_complexity)]
 const TRACED_CLIENTS: [(u32, u32, u32, Option<u32>, u32, u32, &str); 5] = [
     (
         FALCON_NVDEC,
@@ -173,7 +172,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 fn word(bytes: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    crate::le::u32(bytes, offset)
 }
 
 fn synthetic_signature(falcon_id: u32, version: Option<u32>) -> [u8; 192] {

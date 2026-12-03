@@ -881,7 +881,6 @@ pub(super) fn mc_gate<S: Services>(io: &mut S, gpu_997: bool) -> Result<(), Erro
 
 /// Falcon+248, _nv028470rm(gpu, falcon, descriptor, 1, 2, 1, 1, 1, image, 0).
 /// `scratch` holds the two boot loader records.
-#[allow(clippy::too_many_arguments)]
 fn launch<S: Services>(
     io: &mut S,
     pack: &Pack<'_>,
@@ -954,7 +953,10 @@ fn launch<S: Services>(
         flags: 0,
     })? {
         Ok(instance) => instance,
-        Err(_) => return Err(Error::Layout),
+        Err(source) => {
+            crate::note::dropped("src/nvidia/src/gpu/acr_load.rs:957", source);
+            return Err(Error::Layout);
+        }
     };
     let Ok(instance_address) = io.descriptor_allocate(instance, TAG_INSTANCE)? else {
         return Err(Error::Layout);
@@ -1161,7 +1163,6 @@ pub fn scratch_bytes(pack: &Pack<'_>) -> Result<usize, Error> {
 ///
 /// `scratch` needs `scratch_bytes`; `shadow_buffer` the region's size when a
 /// shadow exists.
-#[allow(clippy::too_many_arguments)]
 pub fn run_hs<S: Services>(
     io: &mut S,
     pack: &Pack<'_>,
@@ -1434,7 +1435,6 @@ pub struct LoadInputs<'a, D> {
 
 /// OBJACR Load, _nv016956rm, on the path a GV100 takes at first open with
 /// the properties of `Properties::GV100_CPU_COPY`.
-#[allow(clippy::too_many_arguments)]
 pub fn load<S>(
     io: &mut S,
     pack: &Pack<'_>,
@@ -1494,7 +1494,7 @@ where
         return Ok(status);
     }
     // MemorySystem+1058 (_nv046002rm) is a constant zero.
-    let _ = inputs.skip_memory_1058;
+    _ = inputs.skip_memory_1058;
     check_after(io, inputs.after)
 }
 

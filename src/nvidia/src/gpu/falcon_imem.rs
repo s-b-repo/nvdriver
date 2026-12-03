@@ -75,8 +75,8 @@ pub fn bootloader_transfer(
     hardware_config: u32,
 ) -> Result<(Transfer, u32), Error> {
     let metadata = metadata.get(..16).ok_or(Error::Bounds)?;
-    let entry = u32::from_le_bytes(metadata[..4].try_into().unwrap()).wrapping_shl(8);
-    let bytes = u32::from_le_bytes(metadata[12..16].try_into().unwrap());
+    let entry = crate::le::u32(metadata, 0).wrapping_shl(8);
+    let bytes = crate::le::u32(metadata, 12);
     if bytes == 0 {
         return Err(Error::Empty);
     }

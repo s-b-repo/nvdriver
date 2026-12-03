@@ -320,7 +320,10 @@ pub fn region_set<S: Services>(io: &mut S, acr: AcrBytes) -> Result<bool, Error>
     }
     Ok(match acr_wpr_region::read_region(io, 1)? {
         Ok(region) => region.end != 0 && region.start <= region.end,
-        Err(_) => false,
+        Err(source) => {
+            crate::note::dropped("src/nvidia/src/gpu/acr_unload.rs:323", source);
+            false
+        }
     })
 }
 
@@ -544,7 +547,6 @@ pub fn pmu_reset_sequence<S: Services>(
 
 /// Public entry point for PMU+2e0 `_nv052043rm` (used by both ACR Unload and
 /// GV100 Cold-POST VBIOS Devinit `_nv000286rm`).
-#[allow(clippy::too_many_arguments)]
 pub fn launch_hs<S: Services>(
     io: &mut S,
     pack: &Pack<'_>,
@@ -562,7 +564,6 @@ pub fn launch_hs<S: Services>(
 
 /// PMU+2e0, _nv052043rm(gpu, pmu, descriptor, 4, 1, 1, 0, 1, 6, 0, 0).
 /// `scratch` holds the boot loader code and one small record.
-#[allow(clippy::too_many_arguments)]
 fn launch<S: Services>(
     io: &mut S,
     pack: &Pack<'_>,
@@ -669,7 +670,6 @@ fn launch<S: Services>(
 }
 
 /// OBJACR+130, _nv016972rm.
-#[allow(clippy::too_many_arguments)]
 fn unlock<S: Services>(
     io: &mut S,
     pack: &Pack<'_>,
@@ -804,7 +804,6 @@ fn unlock<S: Services>(
 
 /// OBJACR Unload, _nv016962rm. `image` and `scratch` come from `prepare`.
 /// `acr_37d` is OBJACR+37d, cleared unless the unlock run failed.
-#[allow(clippy::too_many_arguments)]
 pub fn unload<S: Services>(
     io: &mut S,
     pack: &Pack<'_>,

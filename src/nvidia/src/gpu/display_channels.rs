@@ -978,7 +978,6 @@ pub const fn dp_mst_pbn_and_slots(
 
 /// Exact bit-for-bit port of `_nv057193rm` (`NV_PDISP_SF_DP_STREAM_CTL_*` & `SF_DP_LINKCTL` RMW).
 /// Returns `([addr_alloc, addr_slots, addr_ts, addr_linkctl], [val_alloc, val_slots, val_ts, val_linkctl])`.
-#[allow(clippy::too_many_arguments)]
 pub const fn sf_dp_stream_ctl_rmw(
     sor_index: u32,
     stream_idx: u8,
@@ -1448,7 +1447,6 @@ impl FramelockSyncGroup {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn arm_and_lock(
         &mut self,
         master_gpu_id: u32,
@@ -1643,38 +1641,49 @@ impl DisplayEngineState {
             return Err(NV_ERR_GENERIC);
         }
 
-        let (ch_num, area) = if let Ok(cls) = DispChannelClass::from_rm_class(rm_class) {
-            let is_nvdisp = !matches!(
-                self.family,
-                ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal
-            );
-            if is_nvdisp {
-                let hmask = if self.active_head_mask != 0 {
-                    self.active_head_mask
+        let (ch_num, area) = match DispChannelClass::from_rm_class(rm_class) {
+            Ok(cls) => {
+                let is_nvdisp = !matches!(
+                    self.family,
+                    ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal
+                );
+                if is_nvdisp {
+                    let hmask = if self.active_head_mask != 0 {
+                        self.active_head_mask
+                    } else {
+                        0xf
+                    };
+                    let wmask = if self.window_mask != 0 {
+                        self.window_mask
+                    } else {
+                        0xff
+                    };
+                    let n = nvdisp_v0300_channel_num(cls, instance, hmask, wmask)?;
+                    (n, nvdisp_user_area(cls, n))
                 } else {
-                    0xf
-                };
-                let wmask = if self.window_mask != 0 {
-                    self.window_mask
-                } else {
-                    0xff
-                };
-                let n = nvdisp_v0300_channel_num(cls, instance, hmask, wmask)?;
-                (n, nvdisp_user_area(cls, n))
-            } else {
-                let n = match self.family {
-                    ArchFamily::Maxwell1 => evo_v0201_channel_num(cls, instance)?,
-                    _ => evo_v0205_channel_num(cls, instance)?,
-                };
-                (n, evo_user_area(n))
+                    let n = match self.family {
+                        ArchFamily::Maxwell1 => evo_v0201_channel_num(cls, instance)?,
+                        _ => evo_v0205_channel_num(cls, instance)?,
+                    };
+                    (n, evo_user_area(n))
+                }
             }
-        } else if matches!(
-            rm_class,
-            0x9471 | 0x9571 | 0xc371 | 0xc671 | 0xc771 | 0xc971 | 0xca71 | 0xcb71
-        ) {
-            (0, disp_sf_user_area(self.family))
-        } else {
-            (0, DispUserArea { offset: 0, size: 0 })
+            // `from_rm_class` reports a fixed 0x1f, so the SF classes are
+            // recognised from the caller's own class, exactly as the original
+            // `else if` branch did.
+            Err(source)
+                if matches!(
+                    rm_class,
+                    0x9471 | 0x9571 | 0xc371 | 0xc671 | 0xc771 | 0xc971 | 0xca71 | 0xcb71
+                ) =>
+            {
+                crate::note::dropped("src/nvidia/src/gpu/display_channels.rs:1643", source);
+                (0, disp_sf_user_area(self.family))
+            }
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/display_channels.rs:1643", source);
+                (0, DispUserArea { offset: 0, size: 0 })
+            }
         };
 
         let slot = DispChannelSlot {

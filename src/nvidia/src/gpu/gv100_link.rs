@@ -32,7 +32,7 @@ pub fn select_link_mode<B: LoadIo>(
         s.bif_9a8 = requested;
         return Ok(NvStatus::OK);
     }
-    let _ = train_link(io, p, s, requested)?;
+    crate::discard::status(train_link(io, p, s, requested)?);
     let current = (io.read32(0x88088)? >> 16) & 15;
     s.bif_9a8 = current;
     Ok(if current == requested {

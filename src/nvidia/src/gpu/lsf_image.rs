@@ -42,7 +42,7 @@ impl<'a> Signature<'a> {
         Ok(signature)
     }
     fn word(&self, offset: usize) -> u32 {
-        u32::from_le_bytes(self.bytes[offset..offset + 4].try_into().unwrap())
+        crate::le::u32(self.bytes, offset)
     }
     pub fn bytes(&self) -> &'a [u8] {
         self.bytes
@@ -121,8 +121,8 @@ impl<'a> Plan<'a> {
         if assets.metadata.len() != 24 {
             return Err(Error::Metadata);
         }
-        let entry = u32::from_le_bytes(assets.metadata[..4].try_into().unwrap()).wrapping_shl(8);
-        let declared = u32::from_le_bytes(assets.metadata[12..16].try_into().unwrap());
+        let entry = crate::le::u32(assets.metadata, 0).wrapping_shl(8);
+        let declared = crate::le::u32(assets.metadata, 12);
         let bootloader_bytes = align256(declared as usize)?;
         if bootloader_bytes == 0 || assets.bootloader.len() < bootloader_bytes as usize {
             return Err(Error::Bootloader);

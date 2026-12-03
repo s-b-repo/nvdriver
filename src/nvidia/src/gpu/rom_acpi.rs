@@ -41,13 +41,15 @@ fn allocation<S: Storage>(storage: &mut S, size: usize) -> Result<Option<S::Buff
             }
             Ok(Some(buffer))
         }
-        Err(_) => Ok(None),
+        Err(source) => {
+            crate::note::dropped("src/nvidia/src/gpu/rom_acpi.rs:44", source);
+            Ok(None)
+        }
     }
 }
 /// The owning caller supplies its current allocation/capacity and optional
 /// already-visible primary image in that same allocation. Timeout Session/Data
 /// and Io must describe this actual GPU+1e08/default policy, never a no-op clock.
-#[allow(clippy::too_many_arguments)]
 pub fn acquire<S: Storage, R: Read, T: timeout::Io>(
     storage: &mut S,
     output: &mut Option<S::Buffer>,
@@ -101,7 +103,6 @@ pub fn acquire<S: Storage, R: Read, T: timeout::Io>(
     storage.free(scratch);
     result
 }
-#[allow(clippy::too_many_arguments)]
 fn assemble<S: Storage, R: Read, T: timeout::Io>(
     storage: &mut S,
     output: &mut Option<S::Buffer>,

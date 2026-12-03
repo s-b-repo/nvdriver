@@ -419,7 +419,7 @@ impl TimerServices for Replay {
         Ok(self.lpwr_11c0)
     }
     fn lpwr_11c0_call_b0(&mut self) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn kperf_call_100(&mut self) -> Service<ExecutedStatus> {
@@ -430,15 +430,15 @@ impl TimerServices for Replay {
         Ok(true)
     }
     fn kperf_nv051131(&mut self) -> Service<()> {
-        let _ = self.call("_nv051131rm");
+        crate::discard::status(self.call("_nv051131rm"));
         Ok(())
     }
     fn kperf_nv051132_if_enabled(&mut self) -> Service<()> {
-        let _ = self.call("_nv051132rm");
+        crate::discard::status(self.call("_nv051132rm"));
         Ok(())
     }
     fn gmmu_post_load_2b0(&mut self) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn bif_pre_init_7e8(&mut self) -> Service<ExecutedStatus> {
@@ -446,25 +446,25 @@ impl TimerServices for Replay {
         executed(call.value())
     }
     fn pmgr_pre_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv051535rm");
+        crate::discard::status(self.call("_nv051535rm"));
         if self.children[&child::GPU_20E8] {
-            let _ = self.call("_nv036736rm");
+            crate::discard::status(self.call("_nv036736rm"));
             let tail = self.call("_nv036741rm");
             return executed(tail.value());
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn nvd_init_locked_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv053858rm");
-        let _ = self.call("_nv046906rm");
+        crate::discard::status(self.call("_nv053858rm"));
+        crate::discard::status(self.call("_nv046906rm"));
         Ok(())
     }
     fn memmgr_load_calls(&mut self, flags: u32) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         if (flags & 0x21) == 1 {
-            let _ = self.any_call();
+            crate::discard::status(self.any_call());
         }
-        let _ = self.call("_nv043864rm");
+        crate::discard::status(self.call("_nv043864rm"));
         Ok(())
     }
     fn nvlink_post_load_gmmu_2d0(&mut self) -> Service<ExecutedStatus> {
@@ -480,7 +480,7 @@ impl TimerServices for Replay {
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn kmemsys_pre_load_168(&mut self) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn kmemsys_pre_init_locked_calls(&mut self, kmemsys_290: &mut u32) -> Service<ExecutedStatus> {
@@ -493,7 +493,7 @@ impl TimerServices for Replay {
             .iter()
             .find(|(by_body, c)| *by_body && c.object == "KernelMemorySystem" && c.offset == 0x290)
         {
-            *kmemsys_290 = u32::from_le_bytes(ch.new[..4].try_into().unwrap());
+            *kmemsys_290 = crate::le::u32(&ch.new, 0);
         }
         let res = self.any_call();
         if res.value() != 0 {
@@ -502,7 +502,7 @@ impl TimerServices for Replay {
         executed(res.value())
     }
     fn lpwr_load_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv051365rm");
+        crate::discard::status(self.call("_nv051365rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn fbflcn_post_load_calls(&mut self) -> Service<ExecutedStatus> {
@@ -514,7 +514,7 @@ impl TimerServices for Replay {
         executed(r2.value())
     }
     fn kbif_post_load_1c0(&mut self) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn mig_init_locked_calls(&mut self) -> Service<()> {
@@ -523,16 +523,16 @@ impl TimerServices for Replay {
         Ok(())
     }
     fn kbif_load_calls(&mut self) -> Service<()> {
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.call("_nv039092rm");
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.call("_nv049813rm");
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv039092rm"));
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv049813rm"));
         Ok(())
     }
     fn fan_load_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv026989rm");
+        crate::discard::status(self.call("_nv026989rm"));
         Ok(())
     }
     fn kmig_init_locked_150(&mut self) -> Service<()> {
@@ -546,41 +546,41 @@ impl TimerServices for Replay {
         Ok(())
     }
     fn kgr_load_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv027520rm");
-        let _ = self.call("_nv030608rm");
+        crate::discard::status(self.call("_nv027520rm"));
+        crate::discard::status(self.call("_nv030608rm"));
         let res = self.call("_nv040200rm");
         executed(res.value())
     }
     fn objce_init_unlocked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv053817rm");
-        let _ = self.call("_nv053817rm");
-        let _ = self.call("_nv018857rm");
+        crate::discard::status(self.call("_nv053817rm"));
+        crate::discard::status(self.call("_nv053817rm"));
+        crate::discard::status(self.call("_nv018857rm"));
         let res = self.call("_nv019166rm");
         if res.value() != 0 {
             return executed(res.value());
         }
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019141rm");
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019141rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objcipher_pre_init_unlocked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv054301rm");
+        crate::discard::status(self.call("_nv054301rm"));
         let res = self.call("_nv019415rm");
         executed(res.value())
     }
     fn hshub_init_locked_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv035779rm");
-        let _ = self.any_call();
-        let _ = self.any_call();
+        crate::discard::status(self.call("_nv035779rm"));
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
         let res = self.call("_nv035645rm");
         assert_eq!(res.value(), 0);
-        let _ = self.call("_nv041838rm");
+        crate::discard::status(self.call("_nv041838rm"));
         Ok(())
     }
     fn memsys_init_unlocked_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv000182rm");
-        let _ = self.call("_nv047868rm");
-        let _ = self.call("_nv000234rm");
+        crate::discard::status(self.call("_nv000182rm"));
+        crate::discard::status(self.call("_nv047868rm"));
+        crate::discard::status(self.call("_nv000234rm"));
         Ok(())
     }
     fn fbflcn_init_unlocked_calls(&mut self) -> Service<()> {
@@ -595,39 +595,39 @@ impl TimerServices for Replay {
         Ok(())
     }
     fn msenc_init_unlocked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv053817rm");
-        let _ = self.call("_nv053817rm");
+        crate::discard::status(self.call("_nv053817rm"));
+        crate::discard::status(self.call("_nv053817rm"));
         let r = self.call("_nv019166rm");
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019141rm");
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019141rm"));
         let r = self.call("_nv028797rm");
         executed(r.value())
     }
     fn sec2_init_unlocked_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv053817rm");
-        let _ = self.call("_nv053817rm");
+        crate::discard::status(self.call("_nv053817rm"));
+        crate::discard::status(self.call("_nv053817rm"));
         let r = self.call("_nv028639rm");
         assert_eq!(r.value(), 0);
-        let _ = self.call("_nv028658rm");
+        crate::discard::status(self.call("_nv028658rm"));
         let r = self.call("_nv028797rm");
         assert_eq!(r.value(), 0);
         Ok(())
     }
     fn gcx_pre_load_1c0(&mut self) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn hshub_load_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv035779rm");
+        crate::discard::status(self.call("_nv035779rm"));
         Ok(())
     }
     fn kbus_load_3a8(&mut self) -> Service<()> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn msenc_load_calls(&mut self) -> Service<ExecutedStatus> {
@@ -658,16 +658,16 @@ impl TimerServices for Replay {
         executed(r.value())
     }
     fn objbsp_init_unlocked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv053817rm");
-        let _ = self.call("_nv053817rm");
+        crate::discard::status(self.call("_nv053817rm"));
+        crate::discard::status(self.call("_nv053817rm"));
         let r = self.call("_nv019166rm");
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019141rm");
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019141rm"));
         let r = self.call("_nv028797rm");
         executed(r.value())
     }
@@ -685,8 +685,8 @@ impl TimerServices for Replay {
             return executed(r.value());
         }
         if *ce_489 != 0 {
-            let _ = self.call("_nv030977rm");
-            let _ = self.call("_nv030976rm");
+            crate::discard::status(self.call("_nv030977rm"));
+            crate::discard::status(self.call("_nv030976rm"));
         }
         let r = self.any_call();
         if r.value() == 0 {
@@ -704,23 +704,23 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv039376rm");
-        let _ = self.call("_nv039375rm");
+        crate::discard::status(self.call("_nv039376rm"));
+        crate::discard::status(self.call("_nv039375rm"));
         let r = self.call("_nv039334rm");
         executed(if r.value() == 0 { 0 } else { 0x1a })
     }
     fn lsfm_pre_init_locked_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv030951rm");
+        crate::discard::status(self.call("_nv030951rm"));
         Ok(())
     }
     fn acr_init_locked_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv030951rm");
-        let _ = self.registry("RMPsdlCertSize")?;
-        let _ = self.registry("RMCreateAcrRegion1")?;
-        let _ = self.registry("RMCreateAcrRegion2")?;
-        let _ = self.call("_nv016940rm");
-        let _ = self.call("_nv016953rm");
-        let _ = self.call("_nv016937rm");
+        crate::discard::status(self.call("_nv030951rm"));
+        crate::discard::status(self.registry("RMPsdlCertSize")?);
+        crate::discard::status(self.registry("RMCreateAcrRegion1")?);
+        crate::discard::status(self.registry("RMCreateAcrRegion2")?);
+        crate::discard::status(self.call("_nv016940rm"));
+        crate::discard::status(self.call("_nv016953rm"));
+        crate::discard::status(self.call("_nv016937rm"));
         Ok(())
     }
     fn kfifo_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
@@ -732,24 +732,24 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv042153rm");
+        crate::discard::status(self.call("_nv042153rm"));
         let r = self.any_call();
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv052691rm");
-        let _ = self.call("_nv043257rm");
+        crate::discard::status(self.call("_nv052691rm"));
+        crate::discard::status(self.call("_nv043257rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn gmmu_load_calls(&mut self) -> Service<()> {
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.call("_nv029597rm");
-        let _ = self.any_call();
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv029597rm"));
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
         Ok(())
     }
     fn objbsp_load_calls(&mut self, bsp_448: &mut u32) -> Service<ExecutedStatus> {
@@ -757,7 +757,7 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         *bsp_448 = bsp_448.wrapping_add(1);
         let r = self.any_call();
         executed(r.value())
@@ -765,23 +765,23 @@ impl TimerServices for Replay {
     fn objhwpm_load_calls(&mut self, hwpm_82c: &mut u32) -> Service<ExecutedStatus> {
         let r = self.any_call();
         if r.value() == 0 {
-            let _ = self.call("_nv030977rm");
+            crate::discard::status(self.call("_nv030977rm"));
         }
         *hwpm_82c = hwpm_82c.wrapping_add(1);
         executed(r.value())
     }
     fn lpwr_post_load_calls(&mut self) -> Service<()> {
-        let _ = self.call("_nv042890rm");
-        let _ = self.call("_nv019317rm");
-        let _ = self.call("_nv014048rm");
-        let _ = self.call("_nv043010rm");
-        let _ = self.call("_nv042890rm");
+        crate::discard::status(self.call("_nv042890rm"));
+        crate::discard::status(self.call("_nv019317rm"));
+        crate::discard::status(self.call("_nv014048rm"));
+        crate::discard::status(self.call("_nv043010rm"));
+        crate::discard::status(self.call("_nv042890rm"));
         Ok(())
     }
     fn graphics_pre_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv041838rm");
-        let _ = self.call("_nv031779rm");
-        let _ = self.call("_nv031779rm");
+        crate::discard::status(self.call("_nv041838rm"));
+        crate::discard::status(self.call("_nv031779rm"));
+        crate::discard::status(self.call("_nv031779rm"));
         let r = self.call("_nv031723rm");
         if r.value() != 0 {
             return executed(r.value());
@@ -792,17 +792,17 @@ impl TimerServices for Replay {
         }
         let c = self.any_call();
         if (c.value() & 0xff) != 0 {
-            let _ = self.any_call();
+            crate::discard::status(self.any_call());
         }
-        let _ = self.call("_nv033505rm");
-        let _ = self.call("_nv041838rm");
+        crate::discard::status(self.call("_nv033505rm"));
+        crate::discard::status(self.call("_nv041838rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn clk_init_unlocked_calls(&mut self) -> Service<ExecutedStatus> {
         let locked = self.call("_nv054113rm");
         assert_eq!(locked.value() & 0xff, 0);
-        let _ = self.registry("RmCLFCDisable")?;
-        let _ = self.any_call();
+        crate::discard::status(self.registry("RmCLFCDisable")?);
+        crate::discard::status(self.any_call());
         for name in [
             "_nv019963rm",
             "_nv019811rm",
@@ -821,10 +821,10 @@ impl TimerServices for Replay {
                 return executed(r.value());
             }
         }
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.call("_nv020550rm");
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv020550rm"));
         let r = self.any_call();
         if r.value() != 0 {
             return executed(r.value());
@@ -837,12 +837,12 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv060037rm");
+        crate::discard::status(self.call("_nv060037rm"));
         let r = self.call("_nv020677rm");
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv031344rm");
+        crate::discard::status(self.call("_nv031344rm"));
         let r = self.call("_nv020410rm");
         if r.value() != 0 {
             return executed(r.value());
@@ -857,17 +857,17 @@ impl TimerServices for Replay {
     fn clk_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
         let locked = self.call("_nv054113rm");
         assert_ne!(locked.value() & 0xff, 0);
-        let _ = self.call("_nv000235rm");
-        let _ = self.any_call();
-        let _ = self.call("_nv020548rm");
-        let _ = self.any_call();
-        let _ = self.any_call();
+        crate::discard::status(self.call("_nv000235rm"));
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv020548rm"));
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
         let r = self.call("_nv056279rm");
-        let _ = self.call("_nv020312rm");
+        crate::discard::status(self.call("_nv020312rm"));
         executed(r.value())
     }
     fn pmgr_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         for name in [
             "_nv051533rm",
             "_nv051675rm",
@@ -892,18 +892,18 @@ impl TimerServices for Replay {
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn therm_init_locked_calls(&mut self, therm_708e: &mut u8) -> Service<ExecutedStatus> {
-        let _ = self.any_call();
-        let _ = self.call("_nv058838rm");
-        let _ = self.call("_nv030152rm");
-        let _ = self.call("_nv059504rm");
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv058838rm"));
+        crate::discard::status(self.call("_nv030152rm"));
+        crate::discard::status(self.call("_nv059504rm"));
         *therm_708e = 1;
-        let _ = self.any_call();
-        let _ = self.call("_nv059382rm");
-        let _ = self.call("_nv059089rm");
-        let _ = self.call("_nv059142rm");
-        let _ = self.call("_nv059047rm");
-        let _ = self.call("_nv059411rm");
-        let _ = self.call("_nv052626rm");
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv059382rm"));
+        crate::discard::status(self.call("_nv059089rm"));
+        crate::discard::status(self.call("_nv059142rm"));
+        crate::discard::status(self.call("_nv059047rm"));
+        crate::discard::status(self.call("_nv059411rm"));
+        crate::discard::status(self.call("_nv052626rm"));
         for name in [
             "_nv059438rm",
             "_nv059430rm",
@@ -931,10 +931,10 @@ impl TimerServices for Replay {
             "RMDisableZBCDefaultLoad",
             "RMAsrEnable",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
-        let _ = self.call("_nv030176rm");
-        let _ = self.registry("RMAsrWakeup")?;
+        crate::discard::status(self.call("_nv030176rm"));
+        crate::discard::status(self.registry("RMAsrWakeup")?);
         *memsys_8cb5 = 1;
         for key in [
             "RML2MaxWaysSysmem",
@@ -949,14 +949,14 @@ impl TimerServices for Replay {
             "RMIsoCommitUnallocate",
             "RMG5xL2VidmemPromote",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
         *memsys_8bfc = 0x1551_1554;
-        let _ = self.registry("NvLinkPeerThroughL2")?;
-        let _ = self.registry("RMDisableWarBug1761410")?;
-        let _ = self.registry("RMSysmemSelectAtomicsConfig")?;
+        crate::discard::status(self.registry("NvLinkPeerThroughL2")?);
+        crate::discard::status(self.registry("RMDisableWarBug1761410")?);
+        crate::discard::status(self.registry("RMSysmemSelectAtomicsConfig")?);
         *memsys_8c11 = 1;
-        let _ = self.registry("RMSysmemSelectAtomicsConfigNcoh")?;
+        crate::discard::status(self.registry("RMSysmemSelectAtomicsConfigNcoh")?);
         *memsys_8c15 = 1;
         for key in [
             "ForceP2P",
@@ -967,10 +967,10 @@ impl TimerServices for Replay {
             "RMDisableLRCCoalescing",
             "RmEnableL2CohErrorIntr",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
-        let _ = self.call("_nv000299rm");
-        let _ = self.call("_nv044391rm");
+        crate::discard::status(self.call("_nv000299rm"));
+        crate::discard::status(self.call("_nv044391rm"));
         for name in [
             "_nv019282rm",
             "_nv019141rm",
@@ -988,7 +988,7 @@ impl TimerServices for Replay {
             "_nv019141rm",
             "_nv019141rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -997,45 +997,45 @@ impl TimerServices for Replay {
         memsys_13e8: &mut u64,
         memsys_3f58: &mut u64,
     ) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv045521rm");
-        let _ = self.registry("RmProtectedMemorySizeInMB")?;
-        let _ = self.any_call();
+        crate::discard::status(self.call("_nv045521rm"));
+        crate::discard::status(self.registry("RmProtectedMemorySizeInMB")?);
+        crate::discard::status(self.any_call());
         let r = self.any_call();
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.any_call();
-        let _ = self.call("_nv045514rm");
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.call("_nv045514rm"));
+        crate::discard::status(self.any_call());
         let gr_present = self.any_call();
         if (gr_present.value() & 0xff) != 0 {
-            let _ = self.any_call();
+            crate::discard::status(self.any_call());
         }
-        let _ = self.call("_nv045274rm");
-        let _ = self.call("_nv045419rm");
-        let _ = self.any_call();
-        let _ = self.registry("RMCompbitBackingSize")?;
+        crate::discard::status(self.call("_nv045274rm"));
+        crate::discard::status(self.call("_nv045419rm"));
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.registry("RMCompbitBackingSize")?);
         *memsys_13e8 = 0x0000_0002_0000_0002;
-        let _ = self.call("_nv043742rm");
-        let _ = self.registry("RMZBCFlushEnable")?;
-        let _ = self.any_call();
-        let _ = self.any_call();
-        let _ = self.any_call();
+        crate::discard::status(self.call("_nv043742rm"));
+        crate::discard::status(self.registry("RMZBCFlushEnable")?);
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
+        crate::discard::status(self.any_call());
         *memsys_3f58 = u64::MAX;
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn memsys_post_load_calls(&mut self, memsys_8c48: &mut u8) -> Service<ExecutedStatus> {
         let present = self.call("_nv030908rm");
         if (present.value() & 0xff) != 0 {
-            let _ = self.call("_nv052691rm");
-            let _ = self.call("_nv043257rm");
-            let _ = self.call("_nv052687rm");
+            crate::discard::status(self.call("_nv052691rm"));
+            crate::discard::status(self.call("_nv043257rm"));
+            crate::discard::status(self.call("_nv052687rm"));
             *memsys_8c48 = 1;
             let r = self.any_call();
             if r.value() != 0 {
-                let _ = self.call("_nv047868rm");
+                crate::discard::status(self.call("_nv047868rm"));
             }
-            let _ = self.call("_nv052701rm");
+            crate::discard::status(self.call("_nv052701rm"));
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -1044,8 +1044,8 @@ impl TimerServices for Replay {
         executed(res.value())
     }
     fn gmgr_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv000333rm");
-        let _ = self.call("_nv000260rm");
+        crate::discard::status(self.call("_nv000333rm"));
+        crate::discard::status(self.call("_nv000260rm"));
         let r = self.any_call();
         if r.value() != 0 {
             return executed(r.value());
@@ -1075,7 +1075,7 @@ impl TimerServices for Replay {
             "RmVgpcSingletonMaskEighth",
             "RmSkipSkylineChecker",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -1092,9 +1092,9 @@ impl TimerServices for Replay {
                 return executed(r.value());
             }
         }
-        let _ = self.call("_nv013315rm");
-        let _ = self.call("_nv013320rm");
-        let _ = self.call("_nv027151rm");
+        crate::discard::status(self.call("_nv013315rm"));
+        crate::discard::status(self.call("_nv013320rm"));
+        crate::discard::status(self.call("_nv027151rm"));
         *fan_14c = 1;
         let c1 = self.call("_nv013275rm");
         if (c1.value() & 0xff) != 0 {
@@ -1103,79 +1103,79 @@ impl TimerServices for Replay {
         let c2 = self.call("_nv027000rm");
         if (c2.value() & 0xff) == 0 {
             *fan_154 = *fan_14c & 1;
-            let _ = self.call("_nv030022rm");
-            let _ = self.call("_nv030022rm");
-            let _ = self.call("_nv027045rm");
+            crate::discard::status(self.call("_nv030022rm"));
+            crate::discard::status(self.call("_nv030022rm"));
+            crate::discard::status(self.call("_nv027045rm"));
         }
         *fan_178 = [1; 6];
-        let _ = self.call("_nv013276rm");
+        crate::discard::status(self.call("_nv013276rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn lpwr_pre_load_calls(&mut self, lpwr_1208: &mut u64) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv042937rm");
-        let _ = self.call("_nv042890rm");
-        let _ = self.call("_nv053226rm");
-        let _ = self.call("_nv019318rm");
+        crate::discard::status(self.call("_nv042937rm"));
+        crate::discard::status(self.call("_nv042890rm"));
+        crate::discard::status(self.call("_nv053226rm"));
+        crate::discard::status(self.call("_nv019318rm"));
         let r = self.call("_nv042971rm");
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.any_call();
+        crate::discard::status(self.any_call());
         *lpwr_1208 = u64::MAX;
-        let _ = self.call("_nv042890rm");
-        let _ = self.call("_nv014047rm");
-        let _ = self.call("_nv042937rm");
-        let _ = self.call("_nv042917rm");
+        crate::discard::status(self.call("_nv042890rm"));
+        crate::discard::status(self.call("_nv014047rm"));
+        crate::discard::status(self.call("_nv042937rm"));
+        crate::discard::status(self.call("_nv042917rm"));
         for _ in 0..6 {
-            let _ = self.call("_nv042890rm");
+            crate::discard::status(self.call("_nv042890rm"));
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn inforom_load_calls(&mut self, inforom_1f80: &mut u8) -> Service<ExecutedStatus> {
         let r1 = self.call("_nv036881rm");
         if r1.value() != 0 {
-            let _ = self.call("_nv047869rm");
+            crate::discard::status(self.call("_nv047869rm"));
         }
-        let _ = self.call("_nv037246rm");
+        crate::discard::status(self.call("_nv037246rm"));
         let present = self.call("_nv037134rm");
         if (present.value() & 0xff) == 0 {
-            let _ = self.call("_nv017001rm");
+            crate::discard::status(self.call("_nv017001rm"));
         }
-        let _ = self.call("_nv037132rm");
+        crate::discard::status(self.call("_nv037132rm"));
         let r2 = self.call("_nv037095rm");
         if r2.value() != 0 {
-            let _ = self.call("_nv047868rm");
+            crate::discard::status(self.call("_nv047868rm"));
         }
         let r3 = self.call("_nv037095rm");
         if r3.value() != 0 {
-            let _ = self.call("_nv047868rm");
+            crate::discard::status(self.call("_nv047868rm"));
         }
         let r4 = self.call("_nv037282rm");
         if r4.value() != 0 {
-            let _ = self.call("_nv047869rm");
-            let _ = self.call("_nv047868rm");
+            crate::discard::status(self.call("_nv047869rm"));
+            crate::discard::status(self.call("_nv047868rm"));
         }
         *inforom_1f80 = 1;
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.call("_nv052687rm"));
         let r5 = self.call("_nv031075rm");
         if r5.value() == 0 {
-            let _ = self.call("_nv052701rm");
+            crate::discard::status(self.call("_nv052701rm"));
             let r6 = self.call("_nv037029rm");
             if r6.value() != 0 {
-                let _ = self.call("_nv047868rm");
+                crate::discard::status(self.call("_nv047868rm"));
             }
             let r7 = self.call("_nv036971rm");
             if r7.value() != 0 {
-                let _ = self.call("_nv047868rm");
+                crate::discard::status(self.call("_nv047868rm"));
             }
         } else {
-            let _ = self.call("_nv047868rm");
-            let _ = self.call("_nv052701rm");
+            crate::discard::status(self.call("_nv047868rm"));
+            crate::discard::status(self.call("_nv052701rm"));
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn perf_post_load_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv050957rm");
+        crate::discard::status(self.call("_nv050957rm"));
         let r = self.call("_nv050734rm");
         executed(r.value())
     }
@@ -1184,26 +1184,26 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.call("_nv052687rm"));
         self.apply_body_u64(0x1e0, kgr_1e0);
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objbsp_init_locked_calls(&mut self, objbsp_4b8: &mut u64) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.call("_nv052687rm"));
         for _ in 0..6 {
-            let _ = self.call("_nv029006rm");
+            crate::discard::status(self.call("_nv029006rm"));
         }
-        let _ = self.call("_nv046913rm");
-        let _ = self.call("_nv018388rm");
-        let _ = self.call("_nv018387rm");
-        let _ = self.call("_nv046969rm");
+        crate::discard::status(self.call("_nv046913rm"));
+        crate::discard::status(self.call("_nv018388rm"));
+        crate::discard::status(self.call("_nv018387rm"));
+        crate::discard::status(self.call("_nv046969rm"));
         self.apply_body_u64(0x4b8, objbsp_4b8);
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objmsenc_init_locked_calls(&mut self, objmsenc_308: &mut u64) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv052687rm");
-        let _ = self.call("_nv029006rm");
-        let _ = self.call("_nv029006rm");
+        crate::discard::status(self.call("_nv052687rm"));
+        crate::discard::status(self.call("_nv029006rm"));
+        crate::discard::status(self.call("_nv029006rm"));
         self.apply_body_u64(0x308, objmsenc_308);
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -1211,7 +1211,7 @@ impl TimerServices for Replay {
         let r = self.call("_nv039705rm");
         if r.value() != 0 {
             *kce0_24c = 1;
-            let _ = self.call("_nv052687rm");
+            crate::discard::status(self.call("_nv052687rm"));
             self.apply_body_u64(0x238, kce0_238);
             let r2 = self.call("_nv039762rm");
             if r2.value() != 0 {
@@ -1222,7 +1222,7 @@ impl TimerServices for Replay {
                 return executed(r3.value());
             }
         }
-        let _ = self.call("_nv030875rm");
+        crate::discard::status(self.call("_nv030875rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objuvm_init_unlocked_calls(
@@ -1232,8 +1232,8 @@ impl TimerServices for Replay {
     ) -> Service<ExecutedStatus> {
         let r = self.call("_nv054239rm");
         *objuvm_230 = r.value();
-        let _ = self.call("_nv054281rm");
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.call("_nv054281rm"));
+        crate::discard::status(self.call("_nv052687rm"));
         self.apply_body_u64(0x218, objuvm_218);
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -1248,16 +1248,16 @@ impl TimerServices for Replay {
         khwpm_148: &mut u64,
     ) -> Service<ExecutedStatus> {
         *khwpm_118 = 1;
-        let _ = self.call("_nv041543rm");
+        crate::discard::status(self.call("_nv041543rm"));
         *khwpm_11c = 1;
         *khwpm_124 = 1;
         *khwpm_138 = 0x1_0000_0000;
         *khwpm_140 = 0xff_0000_0000;
         *khwpm_148 = 0x1_0000_0000;
-        let _ = self.registry("RmHwpmExtendedBuffer");
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.registry("RmHwpmExtendedBuffer"));
+        crate::discard::status(self.call("_nv052687rm"));
         self.apply_body_u64(0x130, khwpm_130);
-        let _ = self.call("_nv006684rm");
+        crate::discard::status(self.call("_nv006684rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn memmgr_pre_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
@@ -1273,13 +1273,13 @@ impl TimerServices for Replay {
         if r2.value() != 0 {
             return executed(r2.value());
         }
-        let _ = self.call("_nv045950rm");
+        crate::discard::status(self.call("_nv045950rm"));
         let r3 = self.call("_nv053004rm");
         if r3.value() != 0 {
             return executed(r3.value());
         }
-        let _ = self.call("_nv045253rm");
-        let _ = self.call("_nv044503rm");
+        crate::discard::status(self.call("_nv045253rm"));
+        crate::discard::status(self.call("_nv044503rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objhwpm_init_unlocked_calls(
@@ -1290,34 +1290,34 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv036289rm");
-        let _ = self.call("_nv036317rm");
-        let _ = self.call("_nv036449rm");
-        let _ = self.call("_nv036446rm");
-        let _ = self.call("_nv036423rm");
+        crate::discard::status(self.call("_nv036289rm"));
+        crate::discard::status(self.call("_nv036317rm"));
+        crate::discard::status(self.call("_nv036449rm"));
+        crate::discard::status(self.call("_nv036446rm"));
+        crate::discard::status(self.call("_nv036423rm"));
         let r2 = self.call("_nv036434rm");
         if r2.value() != 0 {
             return executed(r2.value());
         }
-        let _ = self.call("_nv036177rm");
-        let _ = self.registry("RmProfilerFeature");
-        let _ = self.registry("RmProfilerControl");
-        let _ = self.registry("RmHwpmExtendedBuffer");
-        let _ = self.call("_nv030946rm");
-        let _ = self.call("_nv030946rm");
+        crate::discard::status(self.call("_nv036177rm"));
+        crate::discard::status(self.registry("RmProfilerFeature"));
+        crate::discard::status(self.registry("RmProfilerControl"));
+        crate::discard::status(self.registry("RmHwpmExtendedBuffer"));
+        crate::discard::status(self.call("_nv030946rm"));
+        crate::discard::status(self.call("_nv030946rm"));
         for _ in 0..7 {
             let r_ev = self.call("_nv006684rm");
             if r_ev.value() != 0 {
                 return executed(r_ev.value());
             }
         }
-        let _ = self.call("_nv006679rm");
-        let _ = self.call("_nv051430rm");
-        let _ = self.call("_nv036416rm");
-        let _ = self.call("_nv052687rm");
-        let _ = self.call("_nv052687rm");
-        let _ = self.call("_nv006684rm");
-        let _ = self.call("_nv019282rm");
+        crate::discard::status(self.call("_nv006679rm"));
+        crate::discard::status(self.call("_nv051430rm"));
+        crate::discard::status(self.call("_nv036416rm"));
+        crate::discard::status(self.call("_nv052687rm"));
+        crate::discard::status(self.call("_nv052687rm"));
+        crate::discard::status(self.call("_nv006684rm"));
+        crate::discard::status(self.call("_nv019282rm"));
         for (idx, slot) in objhwpm_8a0.iter_mut().enumerate() {
             let base = 0x8a0 + (idx as u32) * 8;
             let mut buf = slot.to_le_bytes();
@@ -1339,26 +1339,26 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv021074rm");
+        crate::discard::status(self.call("_nv021074rm"));
         let r2 = self.call("_nv020584rm");
         if r2.value() != 0 {
             return executed(r2.value());
         }
-        let _ = self.call("_nv019812rm");
+        crate::discard::status(self.call("_nv019812rm"));
         let r3 = self.call("_nv020411rm");
         if r3.value() != 0 {
             return executed(r3.value());
         }
-        let _ = self.call("_nv020571rm");
+        crate::discard::status(self.call("_nv020571rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn pmgr_load_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv051502rm");
-        let _ = self.call("_nv051534rm");
-        let _ = self.call("_nv051665rm");
-        let _ = self.call("_nv051735rm");
-        let _ = self.call("_nv051680rm");
-        let _ = self.call("_nv051744rm");
+        crate::discard::status(self.call("_nv051502rm"));
+        crate::discard::status(self.call("_nv051534rm"));
+        crate::discard::status(self.call("_nv051665rm"));
+        crate::discard::status(self.call("_nv051735rm"));
+        crate::discard::status(self.call("_nv051680rm"));
+        crate::discard::status(self.call("_nv051744rm"));
         let r = self.call("_nv049537rm");
         executed(r.value())
     }
@@ -1371,50 +1371,50 @@ impl TimerServices for Replay {
         nvlink_30740: &mut u32,
         nvlink_link_d30: &mut [u8; 6],
     ) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv035784rm");
-        let _ = self.call("_nv041840rm");
-        let _ = self.call("_nv051762rm");
-        let _ = self.call("_nv047422rm");
-        let _ = self.call("_nv047264rm");
-        let _ = self.call("_nv047187rm");
-        let _ = self.call("_nv056228rm");
-        let _ = self.call("_nv047178rm");
-        let _ = self.call("_nv047684rm");
-        let _ = self.call("_nv047587rm");
-        let _ = self.call("_nv047685rm");
-        let _ = self.call("_nv035754rm");
+        crate::discard::status(self.call("_nv035784rm"));
+        crate::discard::status(self.call("_nv041840rm"));
+        crate::discard::status(self.call("_nv051762rm"));
+        crate::discard::status(self.call("_nv047422rm"));
+        crate::discard::status(self.call("_nv047264rm"));
+        crate::discard::status(self.call("_nv047187rm"));
+        crate::discard::status(self.call("_nv056228rm"));
+        crate::discard::status(self.call("_nv047178rm"));
+        crate::discard::status(self.call("_nv047684rm"));
+        crate::discard::status(self.call("_nv047587rm"));
+        crate::discard::status(self.call("_nv047685rm"));
+        crate::discard::status(self.call("_nv035754rm"));
         *nvlink_c70 = 0x3f;
         for link in 0..6u32 {
-            let _ = self.call("_nv049086rm");
-            let _ = self.call("_nv049086rm");
-            let _ = self.call("_nv005245rm");
-            let _ = self.call("_nv047361rm");
+            crate::discard::status(self.call("_nv049086rm"));
+            crate::discard::status(self.call("_nv049086rm"));
+            crate::discard::status(self.call("_nv005245rm"));
+            crate::discard::status(self.call("_nv047361rm"));
             let active = self.call("_nv038211rm");
             if active.value() != 0 {
                 *nvlink_c90 |= 1u64 << link;
             }
-            let _ = self.call("_nv047225rm");
+            crate::discard::status(self.call("_nv047225rm"));
         }
-        let _ = self.call("_nv047625rm");
-        let _ = self.call("_nv047698rm");
-        let _ = self.call("_nv047229rm");
-        let _ = self.call("_nv047564rm");
-        let _ = self.call("_nv047196rm");
+        crate::discard::status(self.call("_nv047625rm"));
+        crate::discard::status(self.call("_nv047698rm"));
+        crate::discard::status(self.call("_nv047229rm"));
+        crate::discard::status(self.call("_nv047564rm"));
+        crate::discard::status(self.call("_nv047196rm"));
         *nvlink_c88 = 0x3f;
         let timeout = self.call("_nv049688rm");
         *nvlink_30740 = timeout.value() as u32;
-        let _ = self.call("_nv006684rm");
+        crate::discard::status(self.call("_nv006684rm"));
         self.apply_body_u64(0x30700, nvlink_30700);
-        let _ = self.call("_nv020782rm");
+        crate::discard::status(self.call("_nv020782rm"));
         for slot in nvlink_link_d30.iter_mut() {
-            let _ = self.call("_nv049684rm");
+            crate::discard::status(self.call("_nv049684rm"));
             *slot = 1;
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn kgmmu_post_load_calls(&mut self, flags: u32) -> Service<ExecutedStatus> {
         if (flags & 1) == 0 {
-            let _ = self.call("_nv031407rm");
+            crate::discard::status(self.call("_nv031407rm"));
             let r = self.call("_nv031331rm");
             if r.value() != 0 {
                 return executed(r.value());
@@ -1430,18 +1430,18 @@ impl TimerServices for Replay {
     fn inforom_post_load_calls(&mut self) -> Service<ExecutedStatus> {
         let r = self.call("_nv036916rm");
         if r.value() != 0 {
-            let _ = self.call("_nv047869rm");
+            crate::discard::status(self.call("_nv047869rm"));
         }
         executed(r.value())
     }
     fn objfifo_post_load_calls(&mut self) -> Service<ExecutedStatus> {
         let r = self.call("_nv028210rm");
         if r.value() != 0 {
-            let _ = self.call("_nv047869rm");
-            let _ = self.call("_nv046747rm");
+            crate::discard::status(self.call("_nv047869rm"));
+            crate::discard::status(self.call("_nv046747rm"));
             return executed(r.value());
         }
-        let _ = self.call("_nv027969rm");
+        crate::discard::status(self.call("_nv027969rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objacr_pre_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
@@ -1462,8 +1462,8 @@ impl TimerServices for Replay {
         perf_8e0e4: &mut u64,
         perf_8f210: &mut u64,
     ) -> Service<ExecutedStatus> {
-        let _ = self.registry("RMDisablePStates")?;
-        let _ = self.registry("AllowMaxPerf")?;
+        crate::discard::status(self.registry("RMDisablePStates")?);
+        crate::discard::status(self.registry("AllowMaxPerf")?);
         *perf_35d = 1;
         *perf_35f = 1;
         for name in [
@@ -1475,11 +1475,11 @@ impl TimerServices for Replay {
             "_nv050732rm",
             "_nv050980rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         *perf_8e0e4 = u64::MAX;
         for _ in 0..0x200 {
-            let _ = self.call("_nv050336rm");
+            crate::discard::status(self.call("_nv050336rm"));
         }
         *perf_1b64 = 10;
         *perf_8e0c8 = [1; 6];
@@ -1500,7 +1500,7 @@ impl TimerServices for Replay {
             "_nv050998rm",
             "_nv006684rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         self.apply_body_u64(0x8f210, perf_8f210);
         for name in [
@@ -1517,36 +1517,36 @@ impl TimerServices for Replay {
             "_nv050970rm",
             "_nv050405rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
-        let _ = self.registry("RMEnablePowerSupplyCapacity")?;
+        crate::discard::status(self.registry("RMEnablePowerSupplyCapacity")?);
         for name in ["_nv050364rm", "_nv050470rm", "_nv052628rm", "_nv050400rm"] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
-        let _ = self.registry("PerfPmaControlReg")?;
+        crate::discard::status(self.registry("PerfPmaControlReg")?);
         let r = self.call("_nv053004rm");
         executed(r.value())
     }
     fn objfifo_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv053815rm");
+        crate::discard::status(self.call("_nv053815rm"));
         let r = self.call("_nv028306rm");
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv030608rm");
+        crate::discard::status(self.call("_nv030608rm"));
         let count = self.call("_nv027890rm").value();
         for _ in 0..count {
-            let _ = self.call("_nv040256rm");
-            let _ = self.call("_nv040256rm");
-            let _ = self.call("_nv019141rm");
-            let _ = self.call("_nv019282rm");
+            crate::discard::status(self.call("_nv040256rm"));
+            crate::discard::status(self.call("_nv040256rm"));
+            crate::discard::status(self.call("_nv019141rm"));
+            crate::discard::status(self.call("_nv019282rm"));
         }
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019282rm");
-        let _ = self.call("_nv019141rm");
-        let _ = self.call("_nv046906rm");
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019282rm"));
+        crate::discard::status(self.call("_nv019141rm"));
+        crate::discard::status(self.call("_nv046906rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objbif_init_locked_calls(
@@ -1572,7 +1572,7 @@ impl TimerServices for Replay {
             "_nv046885rm",
             "_nv046885rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         *objbif_bcb |= 0x80;
         for key in [
@@ -1580,18 +1580,18 @@ impl TimerServices for Replay {
             "PCIEPowerControl_0000000000000000",
             "PCIEPowerControl",
         ] {
-            let _ = self.registry(key)?;
-            let _ = self.call("_nv049668rm");
-            let _ = self.call("_nv049690rm");
-            let _ = self.call("_nv012135rm");
+            crate::discard::status(self.registry(key)?);
+            crate::discard::status(self.call("_nv049668rm"));
+            crate::discard::status(self.call("_nv049690rm"));
+            crate::discard::status(self.call("_nv012135rm"));
         }
-        let _ = self.call("_nv046529rm");
-        let _ = self.call("_nv047867rm");
-        let _ = self.call("_nv030939rm");
-        let _ = self.registry("RMEnableASPMDT")?;
-        let _ = self.call("_nv017195rm");
-        let _ = self.call("_nv049690rm");
-        let _ = self.call("_nv017575rm");
+        crate::discard::status(self.call("_nv046529rm"));
+        crate::discard::status(self.call("_nv047867rm"));
+        crate::discard::status(self.call("_nv030939rm"));
+        crate::discard::status(self.registry("RMEnableASPMDT")?);
+        crate::discard::status(self.call("_nv017195rm"));
+        crate::discard::status(self.call("_nv049690rm"));
+        crate::discard::status(self.call("_nv017575rm"));
         // Initialize 6 entries of 0x20 bytes at OBJBIF+0xa54..+0xb14.
         for i in 0..6 {
             let base = i * 0x20;
@@ -1616,14 +1616,14 @@ impl TimerServices for Replay {
             objbif_a54[base + 0x11] = 0x0b;
             objbif_a54[base + 0x13] = 0x0b;
         }
-        let _ = self.call("_nv047869rm");
-        let _ = self.call("_nv000247rm");
+        crate::discard::status(self.call("_nv047869rm"));
+        crate::discard::status(self.call("_nv000247rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn kbif_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv058764rm");
-        let _ = self.call("_nv039185rm");
-        let _ = self.call("_nv039185rm");
+        crate::discard::status(self.call("_nv058764rm"));
+        crate::discard::status(self.call("_nv039185rm"));
+        crate::discard::status(self.call("_nv039185rm"));
         let r = self.call("_nv039188rm");
         if r.value() != 0 {
             return executed(r.value());
@@ -1632,11 +1632,11 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv039256rm");
-        let _ = self.call("_nv039175rm");
+        crate::discard::status(self.call("_nv039256rm"));
+        crate::discard::status(self.call("_nv039175rm"));
         // `_nv039175rm` detects PCIe and sets `KernelBif+0x344 = 1`.
         self.kbif_bus_type = Some(1);
-        let _ = self.call("_nv030428rm");
+        crate::discard::status(self.call("_nv030428rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn kmemsys_init_locked_calls(&mut self, kmemsys_298: &mut u64) -> Service<ExecutedStatus> {
@@ -1644,7 +1644,7 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.call("_nv052687rm"));
         self.apply_body_u64(0x298, kmemsys_298);
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -1665,7 +1665,7 @@ impl TimerServices for Replay {
             "RMDisableFastScrubber",
             "RMSysmemPageSize",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
         *memmgr_460 = self.call("_nv049672rm").value();
         for key in [
@@ -1684,15 +1684,15 @@ impl TimerServices for Replay {
             "RmFbsrWDDMMode",
             "RMEnablePmaManagedPtables",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
-        let _ = self.call("_nv043929rm");
+        crate::discard::status(self.call("_nv043929rm"));
         for key in [
             "RmEnableLocalizedMemory",
             "RmDisableGlobalCeUtils",
             "RM64kBug5123775War",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
         for name in [
             "_nv043872rm",
@@ -1706,7 +1706,7 @@ impl TimerServices for Replay {
             "_nv043851rm",
             "_nv044060rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         *memmgr_bc0 = 3;
         for name in [
@@ -1723,11 +1723,11 @@ impl TimerServices for Replay {
             "_nv056383rm",
             "_nv054200rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         *memmgr_cfc = 0xcaf0_0002;
-        let _ = self.call("_nv054239rm");
-        let _ = self.call("_nv054199rm");
+        crate::discard::status(self.call("_nv054239rm"));
+        crate::discard::status(self.call("_nv054199rm"));
         let r = self.call("_nv054203rm");
         executed(r.value())
     }
@@ -1735,7 +1735,7 @@ impl TimerServices for Replay {
         let size = self.call("_nv029392rm");
         if size.value() != 0 {
             for _ in 0..2 {
-                let _ = self.call("_nv043743rm");
+                crate::discard::status(self.call("_nv043743rm"));
                 let r = self.call("_nv043694rm");
                 if r.value() != 0 {
                     return executed(r.value());
@@ -1754,7 +1754,7 @@ impl TimerServices for Replay {
         executed(r.value())
     }
     fn kgmmu_init_locked_calls(&mut self, kgmmu_490: &mut u64) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv052687rm");
+        crate::discard::status(self.call("_nv052687rm"));
         self.apply_body_u64(0x490, kgmmu_490);
         let r = self.call("_nv013558rm");
         if r.value() != 0 {
@@ -1764,16 +1764,16 @@ impl TimerServices for Replay {
         executed(r.value())
     }
     fn objlsfm_init_locked_calls(&mut self, lsfm_194: &mut u32) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv005245rm");
+        crate::discard::status(self.call("_nv005245rm"));
         for _ in 0..9 {
-            let _ = self.call("_nv030464rm");
+            crate::discard::status(self.call("_nv030464rm"));
         }
-        let _ = self.call("_nv043182rm");
-        let _ = self.call("_nv043182rm");
-        let _ = self.call("_nv030464rm");
+        crate::discard::status(self.call("_nv043182rm"));
+        crate::discard::status(self.call("_nv043182rm"));
+        crate::discard::status(self.call("_nv030464rm"));
         for _ in 0..3 {
-            let _ = self.call("_nv030464rm");
-            let _ = self.call("_nv043182rm");
+            crate::discard::status(self.call("_nv030464rm"));
+            crate::discard::status(self.call("_nv043182rm"));
         }
         loop {
             let r = self.call("_nv030464rm");
@@ -1782,19 +1782,19 @@ impl TimerServices for Replay {
             }
         }
         for _ in 0..3 {
-            let _ = self.call("_nv016941rm");
+            crate::discard::status(self.call("_nv016941rm"));
         }
-        let _ = self.call("_nv043212rm");
+        crate::discard::status(self.call("_nv043212rm"));
         for _ in 0..5 {
-            let _ = self.call("_nv043197rm");
+            crate::discard::status(self.call("_nv043197rm"));
         }
         *lsfm_194 = 0x000c_1000;
         let r = self.call("_nv016949rm");
         executed(r.value())
     }
     fn kmemsys_post_load_calls(&mut self) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv049754rm");
-        let _ = self.call("_nv036619rm");
+        crate::discard::status(self.call("_nv049754rm"));
+        crate::discard::status(self.call("_nv036619rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objlsfm_load_calls(&mut self) -> Service<ExecutedStatus> {
@@ -1873,17 +1873,17 @@ impl TimerServices for Replay {
             "_nv017320rm",
             "_nv017148rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         if self.call("_nv054300rm").value() & 0xff == 0 && self.call("_nv017092rm").value() != 0 {
-            let _ = self.call("_nv047869rm");
+            crate::discard::status(self.call("_nv047869rm"));
         }
         if self.call("_nv017632rm").value() == 0 {
             for _ in 0..3 {
-                let _ = self.call("_nv019141rm");
-                let _ = self.call("_nv019282rm");
+                crate::discard::status(self.call("_nv019141rm"));
+                crate::discard::status(self.call("_nv019282rm"));
             }
-            let _ = self.call("_nv019221rm");
+            crate::discard::status(self.call("_nv019221rm"));
         }
         let r = self.call("_nv017654rm");
         executed(r.value())
@@ -1892,30 +1892,30 @@ impl TimerServices for Replay {
         &mut self,
         tl: &mut engine_bodies::ThermLoadState,
     ) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv059071rm");
-        let _ = self.call("_nv030977rm");
-        let _ = self.call("_nv030153rm");
+        crate::discard::status(self.call("_nv059071rm"));
+        crate::discard::status(self.call("_nv030977rm"));
+        crate::discard::status(self.call("_nv030153rm"));
         if self.call("_nv059497rm").value() != 0 {
             tl.therm_34c = 1;
         }
-        let _ = self.call("_nv059418rm");
+        crate::discard::status(self.call("_nv059418rm"));
         tl.therm_705c = 0x7f;
         tl.therm_7064 = 0x7f;
         tl.therm_7124 = 5;
-        let _ = self.call("_nv016137rm");
-        let _ = self.call("_nv047867rm");
+        crate::discard::status(self.call("_nv016137rm"));
+        crate::discard::status(self.call("_nv047867rm"));
         for key in [
             "LocalTempHighLimit",
             "ExtTempHighLimit",
             "ThermalSBH1",
             "ThermalSBH2",
         ] {
-            let _ = self.registry(key)?;
+            crate::discard::status(self.registry(key)?);
         }
         tl.therm_7114 = 0x6e;
-        let _ = self.registry("ThermalPolicySW1")?;
+        crate::discard::status(self.registry("ThermalPolicySW1")?);
         tl.therm_708d = 1;
-        let _ = self.call("_nv059095rm");
+        crate::discard::status(self.call("_nv059095rm"));
         tl.therm_34b = 1;
         tl.therm_648 = 1;
         tl.therm_6eb0 = 0x7f;
@@ -1926,10 +1926,10 @@ impl TimerServices for Replay {
         tl.therm_6ecc = 1;
         self.apply_body_u64(0x7180, &mut tl.therm_7180);
         self.apply_body_u64(0x7788, &mut tl.therm_7788);
-        let _ = self.call("_nv059451rm");
-        let _ = self.call("_nv058925rm");
+        crate::discard::status(self.call("_nv059451rm"));
+        crate::discard::status(self.call("_nv058925rm"));
         if self.call("_nv059407rm").value() != 0 {
-            let _ = self.call("_nv047869rm");
+            crate::discard::status(self.call("_nv047869rm"));
         }
         for name in [
             "_nv027135rm",
@@ -1938,10 +1938,10 @@ impl TimerServices for Replay {
             "_nv059393rm",
             "_nv059413rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         tl.therm_708c = 1;
-        let _ = self.call("_nv059216rm");
+        crate::discard::status(self.call("_nv059216rm"));
         let r = self.call("_nv053004rm");
         tl.therm_348 = 1;
         executed(r.value())
@@ -1968,13 +1968,13 @@ impl TimerServices for Replay {
             "_nv050553rm",
             "_nv019833rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         for _ in 0..6 {
-            let _ = self.call("_nv050337rm");
+            crate::discard::status(self.call("_nv050337rm"));
         }
         for name in ["_nv050392rm", "_nv050526rm", "_nv050772rm"] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         *perf_881ec = 1;
         for name in [
@@ -1984,7 +1984,7 @@ impl TimerServices for Replay {
             "_nv050328rm",
             "_nv050772rm",
         ] {
-            let _ = self.call(name);
+            crate::discard::status(self.call(name));
         }
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
@@ -1997,7 +1997,7 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv039639rm");
+        crate::discard::status(self.call("_nv039639rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn kfifo_post_load_calls(&mut self) -> Service<ExecutedStatus> {
@@ -2005,7 +2005,7 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv031482rm");
+        crate::discard::status(self.call("_nv031482rm"));
         let r = self.call("_nv043694rm");
         if r.value() != 0 {
             return executed(r.value());
@@ -2014,8 +2014,8 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv031482rm");
-        let _ = self.call("_nv040417rm");
+        crate::discard::status(self.call("_nv031482rm"));
+        crate::discard::status(self.call("_nv040417rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn gr_init_locked_calls(
@@ -2025,7 +2025,7 @@ impl TimerServices for Replay {
         gr_1620: &mut u32,
         gr_162c: &mut u32,
     ) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv041838rm");
+        crate::discard::status(self.call("_nv041838rm"));
         *gr_1620 = 0;
         let r = self.call("_nv033300rm");
         if r.value() != 0 {
@@ -2038,17 +2038,17 @@ impl TimerServices for Replay {
             return executed(r.value());
         }
         *gr_162c = 1_000_000;
-        let _ = self.call("_nv046906rm");
+        crate::discard::status(self.call("_nv046906rm"));
         let r = self.call("_nv019166rm");
-        let _ = self.call("_nv041838rm");
+        crate::discard::status(self.call("_nv041838rm"));
         executed(r.value())
     }
     fn gr_load_calls(&mut self, _flags: u32, gr_1620: &mut u32) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv041838rm");
-        let _ = self.call("_nv059509rm");
-        let _ = self.call("_nv033664rm");
+        crate::discard::status(self.call("_nv041838rm"));
+        crate::discard::status(self.call("_nv059509rm"));
+        crate::discard::status(self.call("_nv033664rm"));
         *gr_1620 = 1;
-        let _ = self.call("_nv041838rm");
+        crate::discard::status(self.call("_nv041838rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objsec2_load_calls(&mut self, _flags: u32) -> Service<ExecutedStatus> {
@@ -2056,19 +2056,19 @@ impl TimerServices for Replay {
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv028500rm");
-        let _ = self.call("_nv030977rm");
-        let _ = self.call("_nv030868rm");
-        let _ = self.call("_nv030878rm");
+        crate::discard::status(self.call("_nv028500rm"));
+        crate::discard::status(self.call("_nv030977rm"));
+        crate::discard::status(self.call("_nv030868rm"));
+        crate::discard::status(self.call("_nv030878rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn objfifo_load_calls(&mut self, _flags: u32) -> Service<ExecutedStatus> {
-        let _ = self.call("_nv059509rm");
+        crate::discard::status(self.call("_nv059509rm"));
         let r = self.call("_nv028308rm");
         if r.value() != 0 {
             return executed(r.value());
         }
-        let _ = self.call("_nv028288rm");
+        crate::discard::status(self.call("_nv028288rm"));
         Ok(ExecutedStatus::completed(NvStatus::OK))
     }
     fn knvlink_pre_init_locked_calls(&mut self) -> Service<ExecutedStatus> {
@@ -2357,7 +2357,7 @@ fn checked(live: &Live, set: &EngineSet, locked: Rc<Cell<bool>>) -> Checked {
         live.foreign.get("gpu_1e90_344").and_then(|v| v.as_ref()),
     ) {
         (Some(b334), Some(b344)) if b334.len() == 1 && b344.len() == 4 => {
-            let v344 = u32::from_le_bytes(b344[..4].try_into().unwrap());
+            let v344 = crate::le::u32(b344, 0);
             Some(if b334[0] == 0 { v344 & 0xffff } else { v344 })
         }
         _ => None,

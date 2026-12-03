@@ -20,7 +20,13 @@ pub(super) fn read<const N: usize>(data: &[u8], offset: u32) -> Result<[u8; N], 
     data.get(start..end)
         .ok_or(SafetyError::Bounds)?
         .try_into()
-        .map_err(|_| SafetyError::Bounds)
+        .map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/rom_validate.rs:23",
+                SafetyError::Bounds,
+                source,
+            )
+        })
 }
 pub(super) fn byte(data: &[u8], offset: u32) -> Result<u8, SafetyError> {
     Ok(read::<1>(data, offset)?[0])

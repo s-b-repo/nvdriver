@@ -903,7 +903,6 @@ fn wr_u32(out: &mut [u8], off: usize, v: u32) {
     out[off + 3] = b[3];
 }
 
-#[allow(clippy::manual_memcpy)]
 fn wr_u64(out: &mut [u8], off: usize, v: u64) {
     let b = v.to_le_bytes();
     for i in 0..8 {
@@ -1579,24 +1578,12 @@ mod tests {
         let hdr = RpcHeader::request(0xcc, 0x40, 7, 0);
         let mut buf = [0u8; RPC_HEADER_BYTES];
         hdr.encode(&mut buf).unwrap();
-        assert_eq!(
-            u32::from_le_bytes(buf[0..4].try_into().unwrap()),
-            0x0300_0000
-        );
-        assert_eq!(
-            u32::from_le_bytes(buf[4..8].try_into().unwrap()),
-            0x4350_5256
-        );
-        assert_eq!(u32::from_le_bytes(buf[8..12].try_into().unwrap()), 0x60);
-        assert_eq!(u32::from_le_bytes(buf[12..16].try_into().unwrap()), 0xcc);
-        assert_eq!(
-            u32::from_le_bytes(buf[16..20].try_into().unwrap()),
-            0xffff_ffff
-        );
-        assert_eq!(
-            u32::from_le_bytes(buf[20..24].try_into().unwrap()),
-            0xffff_ffff
-        );
+        assert_eq!(crate::le::u32(&buf, 0), 0x0300_0000);
+        assert_eq!(crate::le::u32(&buf, 4), 0x4350_5256);
+        assert_eq!(crate::le::u32(&buf, 8), 0x60);
+        assert_eq!(crate::le::u32(&buf, 12), 0xcc);
+        assert_eq!(crate::le::u32(&buf, 16), 0xffff_ffff);
+        assert_eq!(crate::le::u32(&buf, 20), 0xffff_ffff);
         assert_eq!(RpcHeader::decode(&buf).unwrap(), hdr);
     }
 

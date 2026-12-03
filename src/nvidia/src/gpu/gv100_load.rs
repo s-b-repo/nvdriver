@@ -174,7 +174,7 @@ pub fn state_load_core<B: LoadIo>(
     rmw(io, 0x8c384, 0, 0xc0000004)?;
     rmw(io, 0x88708, 0, 1)?;
     if flags & 4 != 0 {
-        let _ = aspm::begin(io, p, s)?;
+        crate::discard::status(aspm::begin(io, p, s)?);
         rmw(io, 0x88064, 3, 0)?;
     }
     // +0x200=_nv017110 checks MC enable. Original asserts if bit5 is clear;
@@ -191,9 +191,21 @@ pub fn state_load_core<B: LoadIo>(
         rmw(io, 0x8841c, 0, 0x800000)?;
     }
     // These two configuration-read failures are the parent's fatal ffff path.
-    let cap = io.read32(0x8807c).map_err(|_| NvStatus(0xffff))?;
+    let cap = io.read32(0x8807c).map_err(|source| {
+        crate::note::mapped(
+            "src/nvidia/src/gpu/gv100_load.rs:194",
+            NvStatus(0xffff),
+            source,
+        )
+    })?;
     if cap & 0x20 != 0 && !p.platform_58 {
-        let old = io.read32(0x88080).map_err(|_| NvStatus(0xffff))?;
+        let old = io.read32(0x88080).map_err(|source| {
+            crate::note::mapped(
+                "src/nvidia/src/gpu/gv100_load.rs:196",
+                NvStatus(0xffff),
+                source,
+            )
+        })?;
         io.write32(0x88080, old | 0x100)?;
     }
     if predicate_424(p, s) && !p.power.gpu_5420 {
@@ -215,7 +227,7 @@ pub fn state_load_core<B: LoadIo>(
         } else {
             1
         };
-        let _ = link::select_link_mode(io, p, s, mode)?;
+        crate::discard::status(link::select_link_mode(io, p, s, mode)?);
     }
     let enabled = if p.platform_4e {
         let count = p.linked_gpu_count.ok_or(NvStatus::NOT_SUPPORTED)?;
@@ -228,7 +240,7 @@ pub fn state_load_core<B: LoadIo>(
     // backend failure stops here, preserving the known partial state.
     rmw(io, 0x8814c, 0, 0x80000000)?;
     if p.gpu_916 {
-        let _ = io.read32(0x88144)?;
+        crate::discard::status(io.read32(0x88144)?);
         io.write32(0x88144, 0x120)?;
     }
     register_policy::apply(
@@ -240,8 +252,8 @@ pub fn state_load_core<B: LoadIo>(
     if s.bif_977 && p.gpu_22c8_11d8_present {
         register_policy::child_callback_108(&mut s.register_policy);
     }
-    let _ = error_init::initialize(io, p, s)?;
-    let _ = l1ss::configure(io, p, s)?;
+    crate::discard::status(error_init::initialize(io, p, s)?);
+    crate::discard::status(l1ss::configure(io, p, s)?);
     // +0x1e0=_nv017808.
     rmw(
         io,
@@ -339,7 +351,14 @@ fn program_platform_substates<B: LoadIo>(
     };
     // Parent _nv017634 ignores this executed child's return status, including
     // actual clock timeout. Availability/safety-cap errors still propagate.
-    let _ = program_substate_timing(io, s.platform_65, latency, 2, latency, 2)?;
+    crate::discard::status(program_substate_timing(
+        io,
+        s.platform_65,
+        latency,
+        2,
+        latency,
+        2,
+    )?);
     Ok(())
 }
 /// Exact _nv017819 programming and bounded status poll. Requires platform65

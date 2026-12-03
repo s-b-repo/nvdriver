@@ -115,13 +115,18 @@ impl<B: VramIo> Image<B> {
             .map_err(Error::Service)?,
         );
         self.bytes = bytes;
-        let allocation = self.allocation.as_mut().unwrap();
+        let allocation = self.allocation.as_mut().ok_or(Error::Padding)?;
         io.allocate(allocation).map_err(Error::Service)?;
-        self.mapping = Some(io.map_cpu(allocation).map_err(Error::Service)?);
-        io.copy(self.mapping.as_mut().unwrap(), source)
+        let mapping = io.map_cpu(allocation).map_err(Error::Service)?;
+        self.mapping = Some(mapping);
+        io.copy(self.mapping.as_mut().ok_or(Error::Padding)?, source)
             .map_err(Error::Service)?;
-        io.unmap_cpu(allocation, self.mapping.as_mut().unwrap(), 0x10)
-            .map_err(Error::Service)?;
+        io.unmap_cpu(
+            allocation,
+            self.mapping.as_mut().ok_or(Error::Padding)?,
+            0x10,
+        )
+        .map_err(Error::Service)?;
         self.mapping = None;
         self.copied = true;
         Ok(())
@@ -219,7 +224,7 @@ impl<B: VramIo> Region<B> {
                 })
                 .map_err(Error::Service)?,
             );
-            io.allocate(self.allocations[index].as_mut().unwrap())
+            io.allocate(self.allocations[index].as_mut().ok_or(Error::Padding)?)
                 .map_err(Error::Service)?;
         }
         if spec.backup {

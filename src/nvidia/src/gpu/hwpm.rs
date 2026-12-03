@@ -118,11 +118,11 @@ impl HwpmState {
         if gpu_va == 0 || size == 0 || (size & 0xfff) != 0 {
             return NvStatus(0x0000_001f); // NV_ERR_INVALID_ARGUMENT
         }
-        let _ = regs.write32(NV_PERF_PMASYS_OUTBASE, gpu_va as u32);
-        let _ = regs.write32(NV_PERF_PMASYS_OUTBASEUPPER, (gpu_va >> 32) as u32);
-        let _ = regs.write32(NV_PERF_PMASYS_OUTSIZE, size);
-        let _ = regs.write32(NV_PERF_PMASYS_MEM_BYTES, 0);
-        let _ = regs.write32(NV_PERF_PMASYS_CONTROL, 0x0000_0001);
+        crate::discard::status(regs.write32(NV_PERF_PMASYS_OUTBASE, gpu_va as u32));
+        crate::discard::status(regs.write32(NV_PERF_PMASYS_OUTBASEUPPER, (gpu_va >> 32) as u32));
+        crate::discard::status(regs.write32(NV_PERF_PMASYS_OUTSIZE, size));
+        crate::discard::status(regs.write32(NV_PERF_PMASYS_MEM_BYTES, 0));
+        crate::discard::status(regs.write32(NV_PERF_PMASYS_CONTROL, 0x0000_0001));
         self.pma_out_base = gpu_va;
         self.pma_out_size = size;
         self.pma_bound = true;
@@ -131,7 +131,7 @@ impl HwpmState {
 
     /// Unbinds and stops PMA streamout.
     pub fn unbind_pma_stream<R: RegisterIo>(&mut self, regs: &mut R) -> NvStatus {
-        let _ = regs.write32(NV_PERF_PMASYS_CONTROL, 0);
+        crate::discard::status(regs.write32(NV_PERF_PMASYS_CONTROL, 0));
         self.pma_bound = false;
         self.pma_out_base = 0;
         self.pma_out_size = 0;
@@ -160,7 +160,7 @@ impl HwpmState {
         } else {
             ctrl &= !0x0000_0010;
         }
-        let _ = regs.write32(NV_PGRAPH_PRI_GPCS_TPCS_SM_DBGR_CONTROL0, ctrl);
+        crate::discard::status(regs.write32(NV_PGRAPH_PRI_GPCS_TPCS_SM_DBGR_CONTROL0, ctrl));
         NvStatus::OK
     }
 

@@ -72,7 +72,7 @@ fn compare_original_unload() {
             Some(model.register(MSGQ_TAIL))
         );
         assert_eq!(outcome.reset, row[4].contains(" rst "), "{label}");
-        let _ = MSGQ_HEAD;
+        crate::discard::status(MSGQ_HEAD);
     }
     assert_eq!(rows.len(), 11);
 }

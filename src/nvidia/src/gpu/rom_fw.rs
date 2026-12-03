@@ -101,7 +101,7 @@ impl<B: Backend> CopyOwner<B> {
     }
     fn failed(&mut self) -> Outcome {
         self.ready = false;
-        let _ = self.cleanup();
+        crate::discard::status(self.cleanup());
         self.outcome(0xffff)
     }
     /// Original missing-image check precedes the existing-descriptor shortcut.
@@ -128,7 +128,10 @@ impl<B: Backend> CopyOwner<B> {
             flags: 0,
         }) {
             Ok(value) => value,
-            Err(_) => return self.outcome(0xffff),
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/rom_fw.rs:131", source);
+                return self.outcome(0xffff);
+            }
         };
         self.resource = Some(Resource {
             descriptor,
@@ -150,16 +153,23 @@ impl<B: Backend> CopyOwner<B> {
             },
         ) {
             Ok(value) => value,
-            Err(_) => return self.failed(),
+            Err(source) => {
+                crate::note::dropped("src/nvidia/src/gpu/rom_fw.rs:154", source);
+                return self.failed();
+            }
         };
-        self.resource.as_mut().unwrap().mapping = Some(mapping);
+        if let Some(resource) = self.resource.as_mut() {
+            resource.mapping = Some(mapping);
+        }
         if self.backend.copy(descriptor, mapping, image).is_err() {
             return self.failed();
         }
         if self.backend.unmap_cpu(descriptor, mapping).is_err() {
             return self.failed();
         }
-        self.resource.as_mut().unwrap().mapping = None;
+        if let Some(resource) = self.resource.as_mut() {
+            resource.mapping = None;
+        }
         self.ready = true;
         self.outcome(0)
     }

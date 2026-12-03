@@ -103,7 +103,7 @@ fn rd<R: RegisterIo>(regs: &mut R, offset: u32) -> u32 {
 
 #[inline]
 fn wr<R: RegisterIo>(regs: &mut R, offset: u32, value: u32) {
-    let _ = regs.write32(offset, value);
+    crate::discard::status(regs.write32(offset, value));
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

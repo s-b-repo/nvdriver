@@ -102,10 +102,34 @@ pub fn snapshot_port<R: RegisterIo>(regs: &mut R, port: u32) -> Result<I2cPortSn
     let timing_reg = port_reg(port, OFF_TIMING).ok_or(I2cError::InvalidPort)?;
     let ovr_reg = port_reg(port, OFF_OVERRIDE).ok_or(I2cError::InvalidPort)?;
 
-    let cntl = regs.read32(cntl_reg).map_err(|_| I2cError::BusError)?;
-    let addr = regs.read32(addr_reg).map_err(|_| I2cError::BusError)?;
-    let timing = regs.read32(timing_reg).map_err(|_| I2cError::BusError)?;
-    let override_reg = regs.read32(ovr_reg).map_err(|_| I2cError::BusError)?;
+    let cntl = regs.read32(cntl_reg).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:105",
+            I2cError::BusError,
+            source,
+        )
+    })?;
+    let addr = regs.read32(addr_reg).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:106",
+            I2cError::BusError,
+            source,
+        )
+    })?;
+    let timing = regs.read32(timing_reg).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:107",
+            I2cError::BusError,
+            source,
+        )
+    })?;
+    let override_reg = regs.read32(ovr_reg).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:108",
+            I2cError::BusError,
+            source,
+        )
+    })?;
     if is_bad_read(cntl) || is_bad_read(override_reg) {
         return Err(I2cError::BusError);
     }
@@ -124,7 +148,13 @@ fn wait_idle<R: RegisterIo, D: FnMut(u32)>(
     delay_us: &mut D,
 ) -> Result<u32, I2cError> {
     for _ in 0..POLL_LIMIT {
-        let v = regs.read32(cntl_reg).map_err(|_| I2cError::BusError)?;
+        let v = regs.read32(cntl_reg).map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/pmgr_i2c.rs:127",
+                I2cError::BusError,
+                source,
+            )
+        })?;
         if is_bad_read(v) {
             return Err(I2cError::BusError);
         }
@@ -163,8 +193,13 @@ pub fn i2c_read_reg16_be<R: RegisterIo, D: FnMut(u32)>(
     }
 
     let addr_val = (u32::from(addr_7bit) & ADDR_DAB_MASK) | (u32::from(reg) << ADDR_RAB_SHIFT);
-    regs.write32(addr_reg, addr_val)
-        .map_err(|_| I2cError::BusError)?;
+    regs.write32(addr_reg, addr_val).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:164",
+            I2cError::BusError,
+            source,
+        )
+    })?;
 
     // START + RAB (write 1-byte register pointer) + repeated START + READ 2 bytes + STOP.
     let cmd = CNTL_GEN_START
@@ -172,8 +207,13 @@ pub fn i2c_read_reg16_be<R: RegisterIo, D: FnMut(u32)>(
         | CNTL_CMD_READ
         | CNTL_GEN_RAB
         | (2u32 << CNTL_BURST_SIZE_SHIFT);
-    regs.write32(cntl_reg, cmd)
-        .map_err(|_| I2cError::BusError)?;
+    regs.write32(cntl_reg, cmd).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:173",
+            I2cError::BusError,
+            source,
+        )
+    })?;
 
     let status_word = wait_idle(regs, cntl_reg, &mut delay_us)?;
     let status = (status_word & CNTL_STATUS_MASK) >> CNTL_STATUS_SHIFT;
@@ -229,7 +269,13 @@ fn bb_set<R: RegisterIo, D: FnMut(u32)>(
     let v = OVERRIDE_SIGNALS_ENABLE
         | if scl { OVERRIDE_SCL_OUT } else { 0 }
         | if sda { OVERRIDE_SDA_OUT } else { 0 };
-    regs.write32(ovr_reg, v).map_err(|_| I2cError::BusError)?;
+    regs.write32(ovr_reg, v).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:226",
+            I2cError::BusError,
+            source,
+        )
+    })?;
     delay_us(BB_DELAY_US);
     Ok(())
 }
@@ -240,7 +286,13 @@ fn bb_wait_scl_high<R: RegisterIo, D: FnMut(u32)>(
     delay_us: &mut D,
 ) -> Result<(), I2cError> {
     for _ in 0..200 {
-        let v = regs.read32(ovr_reg).map_err(|_| I2cError::BusError)?;
+        let v = regs.read32(ovr_reg).map_err(|source| {
+            crate::note::translated(
+                "src/nvidia/src/gpu/pmgr_i2c.rs:237",
+                I2cError::BusError,
+                source,
+            )
+        })?;
         if is_bad_read(v) {
             return Err(I2cError::BusError);
         }
@@ -270,10 +322,10 @@ fn bb_stop<R: RegisterIo, D: FnMut(u32)>(
 ) -> Result<(), I2cError> {
     bb_set(regs, ovr_reg, false, false, delay_us)?;
     bb_set(regs, ovr_reg, true, false, delay_us)?;
-    let _ = bb_wait_scl_high(regs, ovr_reg, delay_us);
+    crate::discard::status(bb_wait_scl_high(regs, ovr_reg, delay_us));
     bb_set(regs, ovr_reg, true, true, delay_us)?;
     // Release bit-bang override cleanly back to HW idle.
-    let _ = regs.write32(ovr_reg, OVERRIDE_SCL_OUT | OVERRIDE_SDA_OUT);
+    crate::discard::status(regs.write32(ovr_reg, OVERRIDE_SCL_OUT | OVERRIDE_SDA_OUT));
     Ok(())
 }
 
@@ -345,7 +397,13 @@ pub fn i2c_bitbang_read_reg16_be<R: RegisterIo, D: FnMut(u32)>(
     mut delay_us: D,
 ) -> Result<u16, I2cError> {
     let ovr_reg = port_reg(port, OFF_OVERRIDE).ok_or(I2cError::InvalidPort)?;
-    let init = regs.read32(ovr_reg).map_err(|_| I2cError::BusError)?;
+    let init = regs.read32(ovr_reg).map_err(|source| {
+        crate::note::translated(
+            "src/nvidia/src/gpu/pmgr_i2c.rs:336",
+            I2cError::BusError,
+            source,
+        )
+    })?;
     if is_bad_read(init) {
         return Err(I2cError::BusError);
     }
@@ -359,7 +417,7 @@ pub fn i2c_bitbang_read_reg16_be<R: RegisterIo, D: FnMut(u32)>(
         let lsb = bb_read_byte(regs, ovr_reg, false, &mut delay_us)?;
         Ok((u16::from(msb) << 8) | u16::from(lsb))
     })();
-    let _ = bb_stop(regs, ovr_reg, &mut delay_us);
+    crate::discard::status(bb_stop(regs, ovr_reg, &mut delay_us));
     res
 }
 

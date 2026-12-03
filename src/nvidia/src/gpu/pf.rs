@@ -145,7 +145,7 @@ pub fn pre_init<I: Io>(io: &mut I, state: &mut State) -> Result<NvStatus, NvStat
         PreInitTimingBinding::Nv030841 => 20_000_000,
     };
     if state.gpu_6d2a {
-        let _ = call(io, Call::Nv030826, state)?;
+        crate::discard::status(call(io, Call::Nv030826, state)?);
     }
     // _nv031055: full word6d3e and nonzero byte6d40, proven in original asm.
     let status = if state.word_6d3e != 0 || state.flag_6d40 {
@@ -221,7 +221,7 @@ pub fn load<I: Io>(io: &mut I, state: &mut State, flags: u32) -> Result<NvStatus
         }
     }
     if let Some(id) = captured_vbios {
-        let _ = call(io, Call::Vbios1a0(id), state)?;
+        crate::discard::status(call(io, Call::Vbios1a0(id), state)?);
         if state.gpu_69e4 != 4 {
             pending = call(io, Call::Vbios248(id), state)?;
             if pending != NvStatus::OK && io.vbios_250(id, state)? {
@@ -253,22 +253,26 @@ pub fn load<I: Io>(io: &mut I, state: &mut State, flags: u32) -> Result<NvStatus
     }
     // Original load ignores an executed illumination child NV_STATUS, while a
     // missing ownership/HAL service must still stop the incomplete operation.
-    let _ = illumination::initialize_logo(io, &mut state.illumination)?;
-    let _ = illumination::initialize_sli(io, &mut state.illumination, state.illumination_identity)?;
-    let _ = call(io, Call::Nv030852, state)?;
+    crate::discard::status(illumination::initialize_logo(io, &mut state.illumination)?);
+    crate::discard::status(illumination::initialize_sli(
+        io,
+        &mut state.illumination,
+        state.illumination_identity,
+    )?);
+    crate::discard::status(call(io, Call::Nv030852, state)?);
     state.board_policy_9ad = board_ids::IDS
         .iter()
         .any(|id| *id as u16 == state.board_id_cee);
     if captured_engine_2068 && state.engine_2068_child_present && state.engine_2068_child_324_bit0 {
-        let _ = call(io, Call::Nv050291, state)?;
-        let _ = call(io, Call::Nv050526, state)?;
+        crate::discard::status(call(io, Call::Nv050291, state)?);
+        crate::discard::status(call(io, Call::Nv050526, state)?);
     }
     let board_id = state.board_id_cee;
     let board_status = call(io, Call::BoardNv000080(board_id), state)?;
     if board_status != NvStatus::OK {
         io.diagnostic(Diagnostic::BoardOperationFailure(board_id, board_status));
     }
-    let _ = call(io, Call::Gpu5e8, state)?;
+    crate::discard::status(call(io, Call::Gpu5e8, state)?);
     if pending != NvStatus::OK {
         first_error(state, pending);
     }

@@ -170,7 +170,7 @@ fn rd<R: RegisterIo>(regs: &mut R, addr: u32) -> u32 {
 
 #[inline]
 fn wr<R: RegisterIo>(regs: &mut R, addr: u32, val: u32) {
-    let _ = regs.write32(addr, val);
+    crate::discard::status(regs.write32(addr, val));
 }
 
 #[inline]
@@ -896,7 +896,7 @@ pub fn clear_hshub_peer<R: RegisterIo>(regs: &mut R, peer_id: u8) {
     if peer_id >= 8 {
         return;
     }
-    let _ = set_use_nvlink_peer(regs, peer_id, false);
+    crate::discard::status(set_use_nvlink_peer(regs, peer_id, false));
     let mut cfg0 = rd(regs, HSHUB_CONFIG0);
     let mut cfg1 = rd(regs, HSHUB_CONFIG1);
     let mut cfg2 = rd(regs, HSHUB_CONFIG2);

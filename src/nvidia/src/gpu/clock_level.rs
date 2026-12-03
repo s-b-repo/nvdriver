@@ -323,7 +323,9 @@ fn narrow(value: u64, width: u8, signed: bool) -> u64 {
 impl<B: Io> Run<'_, '_, B> {
     fn read(&mut self, address: u64, width: u8, signed: bool) -> Result<u64, NvStatus> {
         let value = if address >= SCRATCH {
-            let offset = usize::try_from(address - SCRATCH).map_err(|_| INVALID)?;
+            let offset = usize::try_from(address - SCRATCH).map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/clock_level.rs:326", INVALID, source)
+            })?;
             let cells = self
                 .scratch
                 .get(offset..offset.checked_add(usize::from(width / 8)).ok_or(INVALID)?)
@@ -341,7 +343,9 @@ impl<B: Io> Run<'_, '_, B> {
     fn write(&mut self, address: u64, width: u8, value: u64) -> Result<(), NvStatus> {
         let value = narrow(value, width, false);
         if address >= SCRATCH {
-            let offset = usize::try_from(address - SCRATCH).map_err(|_| INVALID)?;
+            let offset = usize::try_from(address - SCRATCH).map_err(|source| {
+                crate::note::mapped("src/nvidia/src/gpu/clock_level.rs:344", INVALID, source)
+            })?;
             let cells = self
                 .scratch
                 .get_mut(offset..offset.checked_add(usize::from(width / 8)).ok_or(INVALID)?)
@@ -649,7 +653,9 @@ pub(crate) mod tests {
         }
         fn load(&mut self, address: u64, width: u8) -> Result<u64, NvStatus> {
             let offset =
-                usize::try_from(address.checked_sub(GPU).ok_or(INVALID)?).map_err(|_| INVALID)?;
+                usize::try_from(address.checked_sub(GPU).ok_or(INVALID)?).map_err(|source| {
+                    crate::note::mapped("src/nvidia/src/gpu/clock_level.rs:652", INVALID, source)
+                })?;
             let bytes = self
                 .memory
                 .get(offset..offset + usize::from(width / 8))
@@ -666,7 +672,9 @@ pub(crate) mod tests {
                 return Err(NvStatus::NOT_SUPPORTED);
             }
             let offset =
-                usize::try_from(address.checked_sub(GPU).ok_or(INVALID)?).map_err(|_| INVALID)?;
+                usize::try_from(address.checked_sub(GPU).ok_or(INVALID)?).map_err(|source| {
+                    crate::note::mapped("src/nvidia/src/gpu/clock_level.rs:669", INVALID, source)
+                })?;
             let bytes = self
                 .memory
                 .get_mut(offset..offset + usize::from(width / 8))
