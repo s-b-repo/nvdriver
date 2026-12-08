@@ -45,11 +45,12 @@ def _read_optional_text(path, default):
 
 
 def expected_default_version():
+    # Keep these strings in sync with auto_default_version_for_abi in rmapi_node.rs.
     p = pathlib.Path('/sys/module/nvidia_rs/parameters')
     dv = _read_optional_text(p / 'driver_version', '580.178.04')
     if not dv or dv == 'auto':
         abi = _read_optional_text(p / 'gsp_abi', '620')
-        return b'580.178.04' if abi == '580' else b'620.73.04'
+        return b'580.178.04' if abi == '580' else b'620.85.02'
     return dv.encode()
 
 

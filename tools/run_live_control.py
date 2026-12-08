@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Load only the isolated empty-target control module and record actual exits."""
 from pathlib import Path
+import stat
 import subprocess, json, hashlib, os, sys
 
 R = Path(__file__).resolve().parent.parent
+CONTROL_NODE = Path('/dev/nvidia-rsctl')
 
 
 def bindings():
@@ -39,6 +41,7 @@ def main():
     before = bindings()
     runs = []
     loaded = False
+    staged_node = False
     failure = None
     report = {
         'scope': 'Live isolated control tests with empty pci_target. No GPU binding or DMA activation.',
@@ -54,6 +57,17 @@ def main():
         report['pci_target'] = pci_target
         if pci_target != '':
             raise RuntimeError(f'expected empty pci_target parameter, got {pci_target!r}')
+        # Some hosts lack a device manager to create this dynamically numbered node.
+        if not CONTROL_NODE.exists():
+            device_file = module_sys.parent / 'class/misc/nvidia-rsctl/dev'
+            major, minor = map(int, device_file.read_text(encoding='utf-8').strip().split(':'))
+            try:
+                os.mknod(CONTROL_NODE, stat.S_IFCHR | 0o600, os.makedev(major, minor))
+            except FileExistsError:
+                pass  # udev created it while we read the assigned minor.
+            else:
+                staged_node = True
+                report['staged_node'] = True
         py = sys.executable
         for command in [
             [str(compat_bin)],
@@ -78,6 +92,12 @@ def main():
     except BaseException as e:
         failure = str(e)
     finally:
+        if staged_node:
+            try:
+                CONTROL_NODE.unlink(missing_ok=True)
+            except OSError as e:
+                cleanup_failure = f'could not remove staged {CONTROL_NODE}: {e}'
+                failure = f'{failure}; {cleanup_failure}' if failure else cleanup_failure
         if loaded:
             try:
                 r = subprocess.run(['rmmod', 'nvidia_rs'], capture_output=True, text=True, timeout=30)

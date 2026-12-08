@@ -109,7 +109,7 @@ step fmt cargo fmt --all -- --check
 step clippy cargo clippy --workspace --all-targets -- -D warnings
 step unwired_ffi python3 tools/check_unwired_ffi.py
 step test cargo test --workspace
-for t in device_software software_manager timeout_runtime pf_software dma_bridge clock_store file_cleanup gpu_arch_codegen gpu_registry pci_bridge registry_bridge rom_capture_bridge system_memory_bridge thread_state_bridge wpr_shadow_owner; do step test_$t sh tools/test_$t.sh; done
+for t in device_software software_manager timeout_runtime pf_software dma_bridge drm_bridge clock_store file_cleanup gpu_arch_codegen gpu_registry pci_bridge registry_bridge rom_capture_bridge system_memory_bridge thread_state_bridge wpr_shadow_owner; do step test_$t sh tools/test_$t.sh; done
 optional_step test_native_compute sh tools/test_native_compute.sh
 step test_kernel_module_gate python3 tests/kernel-module-gate/test_gate_cases.py
 step test_symbol_conformance python3 tests/kernel-module-gate/test_symbol_conformance.py
@@ -142,7 +142,14 @@ if [ "$SKIP_LIVE" = "1" ]; then
     echo "SKIP live (--offline / NV_RS_SKIP_LIVE=1)"
 else
     [ -x target/compat32-rust-driver ] || python3 tools/build_compat32_probe.py --node /dev/nvidia-rsctl --out target/compat32-rust-driver >"$LOGS/compat32_build.log" 2>&1
-    step live sudo -n python3 tools/run_live_control.py
+    # Use the selected credential source only for the isolated live control test.
+    if [ -n "${NV_RS_SUDO_PASSWORD_FILE:-}" ]; then
+        step live sh -c 'exec sudo -S -p "" python3 tools/run_live_control.py < "$1"' sh "$NV_RS_SUDO_PASSWORD_FILE"
+    elif [ -n "${NV_RS_SUDO_ASKPASS:-}" ]; then
+        step live env "SUDO_ASKPASS=$NV_RS_SUDO_ASKPASS" sudo -A python3 tools/run_live_control.py
+    else
+        step live sudo -n python3 tools/run_live_control.py
+    fi
 fi
 grep -h "test result" "$LOGS/test.log" | awk '{p+=$4; f+=$6} END{print "tests passed",p,"failed",f}'
 MODINFO=$(command -v modinfo 2>/dev/null || ([ -x /sbin/modinfo ] && echo /sbin/modinfo) || ([ -x /usr/sbin/modinfo ] && echo /usr/sbin/modinfo) || true)
