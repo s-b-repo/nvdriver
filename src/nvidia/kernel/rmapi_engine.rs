@@ -1753,6 +1753,9 @@ impl LiveEngine {
         );
         self.pramin_write32(inst + 0x84, 0x2040_0000);
         self.pramin_write32(inst + 0x94, 0x3000_0001);
+        // RAMFC +0x9c = 0x100 (nouveau gk104_chan_ramfc_write): without it
+        // PBDMA fetches GP/PB but the engine ctx-load never acks (CE stall).
+        self.pramin_write32(inst + 0x9c, 0x0000_0100);
         self.pramin_write32(inst + 0xac, 0x0002_0000);
         // UVM channels are privileged (CE physical vidmem writes + MEM_OP TLB invalidates):
         // RAMFC 0xe4 = 0x20 (HCE_CTRL_PRIV) and 0xf4 = 0x1120 (bit 8 = flag_3f9 / PRIV).
@@ -4119,7 +4122,6 @@ impl LiveEngine {
         self.pramin_write32(inst + 0xb8, 0xf800_0000);
         self.pramin_write32(inst + 0xf4, 0);
         self.pramin_write32(inst + 0xfc, 0x1000_0010);
-        self.pramin_write32(inst + 0x9c, 0x0000_0100);
         self.flush_bus();
         self.flush_bus();
         {
@@ -4276,7 +4278,6 @@ impl LiveEngine {
         self.pramin_write32(inst + 0xb8, 0xf800_0000);
         self.pramin_write32(inst + 0xf4, 0);
         self.pramin_write32(inst + 0xfc, 0x1000_0010);
-        self.pramin_write32(inst + 0x9c, 0x0000_0100);
         self.flush_bus();
         self.flush_bus();
         // Instance/USERD image dump for offline RAMFC field diff (trial141).
