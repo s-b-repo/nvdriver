@@ -4133,6 +4133,17 @@ impl LiveEngine {
         self.pramin_write32(inst + 0xfc, 0x1000_0010);
         self.flush_bus();
         self.flush_bus();
+        // Instance/USERD image dump for offline RAMFC field diff (trial141).
+        unsafe {
+            for i in 0..64u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_06d0 + i as u32, self.pramin_read32(inst + i * 4));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0720 + i as u32, self.pramin_read32(userd + i * 4));
+            }
+            nv_rs_bringup_note(self.pci, 0x4c47_0730, inst as u32);
+            nv_rs_bringup_note(self.pci, 0x4c47_0731, root as u32);
+        }
         {
             let base = CCSR_BASE + 8 * u64::from(CHID);
             let reg4 = base + 4;
@@ -4153,17 +4164,25 @@ impl LiveEngine {
             .uvm_submit_ce_runlist(4, &[(TSG as u16, CHID as u16, inst, userd)])
             .0;
         stage = 7;
-        // Pushbuffer at ring+0x1000 (VA+0x1000): HOST 64-bit semaphore
-        // release (PBDMA-executed, clc46f offsets verified in-tree).
+        // Pushbuffer at ring+0x1000 (VA+0x1000): SET_OBJECT(CE copy class
+        // 0xA0B5) + CE semaphore release (in-tree encoder shape), then a
+        // HOST 64-bit semaphore release as a PBDMA-side backup signal.
         let pb = ring + 0x1000;
         let sem_va = VA + 0x2000;
-        self.pramin_write32(pb, ce::method_inc(0, 0x5c, 5));
-        self.pramin_write32(pb + 4, sem_va as u32);
-        self.pramin_write32(pb + 8, (sem_va >> 32) as u32);
-        self.pramin_write32(pb + 12, SEQ);
-        self.pramin_write32(pb + 16, 0);
-        self.pramin_write32(pb + 20, 0x0110_0001); // HOST_SEM_RELEASE_WFI_64BIT
-        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 6);
+        let mut pb_words = [0u32; 16];
+        let pb_len = ce::encode_init_push_class(0xa0b5, sem_va, SEQ, &mut pb_words)
+            .unwrap_or(0) as u64;
+        for (i, w) in pb_words.iter().enumerate() {
+            self.pramin_write32(pb + (i as u64) * 4, *w);
+        }
+        let host_pb = pb + pb_len * 4;
+        self.pramin_write32(host_pb, ce::method_inc(0, 0x5c, 5));
+        self.pramin_write32(host_pb + 4, sem_va as u32);
+        self.pramin_write32(host_pb + 8, (sem_va >> 32) as u32);
+        self.pramin_write32(host_pb + 12, SEQ);
+        self.pramin_write32(host_pb + 16, 0);
+        self.pramin_write32(host_pb + 20, 0x0110_0001); // HOST_SEM_RELEASE_WFI_64BIT
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, (pb_len as u32) + 6);
         self.pramin_write32(ring, gp[0]);
         self.pramin_write32(ring + 4, gp[1]);
         self.flush_bus();
@@ -4187,6 +4206,12 @@ impl LiveEngine {
             };
         };
         let _ = self.flush_tlb(root);
+        // PBDMA1 shadow snapshot before doorbell (trial144).
+        unsafe {
+            for i in 0..32u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_07b0 + i as u32, self.rd32(0x42000 + i * 4));
+            }
+        }
         ring_doorbell(self);
         let mut won = false;
         for round in 0..2 {
@@ -4248,6 +4273,58 @@ impl LiveEngine {
             nv_rs_bringup_note(self.pci, 0x4c47_01f9, self.pramin_read32(ring + 4));
             nv_rs_bringup_note(self.pci, 0x4c47_01e4, self.rd32(0x42108));
             nv_rs_bringup_note(self.pci, 0x4c47_01e6, self.rd32(0x42120));
+            // PFIFO engine status slots (0x2640+id*8), PBDMA1 regs, CE0 regs.
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0750 + i as u32, self.rd32(0x2640 + i * 4));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0760 + i as u32, self.rd32(0x24000 + i * 4));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0770 + i as u32, self.rd32(0x104900 + i * 4));
+            }
+            for (i, reg) in [
+                0x2200u64, 0x2204, 0x2208, 0x220c, 0x2210, 0x2214, 0x2218, 0x221c, 0x2250, 0x2254,
+                0x225c, 0x2628, 0x262c, 0x2630, 0x2634, 0x254c,
+            ]
+            .iter()
+            .enumerate()
+            {
+                nv_rs_bringup_note(self.pci, 0x4c47_0780 + i as u32, self.rd32(*reg));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0790 + i as u32, self.rd32(0x40000 + i * 4));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_07a0 + i as u32, self.rd32(0x42000 + i * 4));
+            }
+            for i in 0..32u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_07d0 + i as u32, self.rd32(0x42000 + i * 4));
+            }
+            for i in 0..8u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_07f0 + i as u32, self.rd32(0x2800 + i * 4));
+            }
+            nv_rs_bringup_note(self.pci, 0x4c47_07f8, self.rd32(0x204));
+            // PDB words + USERD GP fields at stall (trial146).
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0800 + i as u32, self.pramin_read32(inst + 0x200 + i * 4));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0810 + i as u32, self.pramin_read32(userd + 0x80 + i * 4));
+            }
+            // Runm masks, runq intr, runlist buffer (trial147).
+            nv_rs_bringup_note(self.pci, 0x4c47_0820, self.rd32(0x2390));
+            nv_rs_bringup_note(self.pci, 0x4c47_0821, self.rd32(0x2394));
+            nv_rs_bringup_note(self.pci, 0x4c47_0822, self.rd32(0x2a00));
+            nv_rs_bringup_note(self.pci, 0x4c47_0823, self.rd32(0x2c00));
+            nv_rs_bringup_note(self.pci, 0x4c47_0824, self.rd32(0x2284 + 4 * 8));
+            {
+                let rlbuf = self.runlist_bufs[4][(self.runlist_flip[4] ^ 1) as usize];
+                for i in 0..8u64 {
+                    nv_rs_bringup_note(self.pci, 0x4c47_0830 + i as u32, self.pramin_read32(rlbuf + i * 8));
+                }
+                nv_rs_bringup_note(self.pci, 0x4c47_0838, rlbuf as u32);
+            }
         }
         // Real teardown phases.
         let _ = self.uvm_disable_preempt_ce_channel(TSG, CHID);
