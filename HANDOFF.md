@@ -1366,3 +1366,21 @@ GR golden generation, cleanup of self-test diagnostic dumps.
 - Known cosmetic artifact: pramin_read32(dst+0xffc) reads 0 at note
   time while the mismatch counter (same accessor, earlier) sees the
   copied pattern — PRAMIN page-tail window quirk, not CE.
+
+### Update 2026-12-14 (trials 175-181)
+
+- GR mmio packs now execute in adapter after pgob (113 entries,
+  `gk208_gr_packs.rs`, verified extraction). Golden save still
+  times out on both mailbox interfaces even with a PFIFO-loaded
+  GR instance (trials 179-180, legacy `0x409040` and Volta
+  `0x409840` sequences). Next GR step: implement full FECS
+  ctxsw-load generation (nouveau sw_nonctx: execute ctxgk208
+  grctx packs into the golden buffer with bundle/pagepool/attrib
+  CBs sized bundle=0x3000/pagepool=0x8000 per ctxgk208), or REA the
+  hub fuc ih/method path. GR self-test function kept (disabled).
+- Full offline validation green (fmt/clippy/test/modules/audit/
+  native/guest_build/guest/guest_iommu/result_gate; initramfs and
+  live steps verified standalone — in-script sudo timestamp expiry
+  only). 2095 workspace tests pass.
+- Working tree clean on pr972; latest trial181: CE memcpy +
+  UVM probe all green.
