@@ -4113,6 +4113,16 @@ impl LiveEngine {
         };
         stage = 6;
         self.wr32(0x2250, 0xa008);
+        // PFIFO master enable bit (gf100_fifo_init; trial152 diagnostic).
+        self.wr32(0x2200, self.rd32(0x2200) | 1);
+        // CE0/CE1 ENG_PWR+ENG_CLK = RUN (0x54) diagnostic (trial151).
+        for reg in [0x20210u64, 0x20214] {
+            let old = self.rd32(reg);
+            self.wr32(reg, (old & !0xff00) | 0x5400);
+            let old = self.rd32(reg);
+            self.wr32(reg, (old & !0x00ff) | 0x0054);
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_09b0 + (reg as u32), self.rd32(reg)) };
+        }
         // GK110/GK104 bind sequence + RAMFC fields (nouveau gk208_fifo).
         self.wr32(0x204, 3);
         self.wr32(0x2a04, self.rd32(0x2a04) | 0xbfff_ffff);
@@ -4237,6 +4247,8 @@ impl LiveEngine {
                 self.wr32(0x4a00, v);
             }
             {
+                // gf100_chan_preempt: PFIFO preempt chan id doorbell.
+                self.wr32(0x2634, CHID);
                 let reg = CCSR_BASE + 4 + 8 * u64::from(CHID);
                 self.wr32(reg, self.rd32(reg) | 0x100);
             }
