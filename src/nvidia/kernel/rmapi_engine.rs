@@ -4227,6 +4227,15 @@ impl LiveEngine {
             if won || round == 1 {
                 break;
             }
+            // Ack PFIFO/PBDMA interrupts in case an unacked INTR wedges PBDMA.
+            {
+                let v = self.rd32(0x2100);
+                self.wr32(0x2100, v);
+                let v = self.rd32(0x2a00);
+                self.wr32(0x2a00, v);
+                let v = self.rd32(0x4a00);
+                self.wr32(0x4a00, v);
+            }
             {
                 let reg = CCSR_BASE + 4 + 8 * u64::from(CHID);
                 self.wr32(reg, self.rd32(reg) | 0x100);
@@ -4305,6 +4314,36 @@ impl LiveEngine {
                 nv_rs_bringup_note(self.pci, 0x4c47_07f0 + i as u32, self.rd32(0x2800 + i * 4));
             }
             nv_rs_bringup_note(self.pci, 0x4c47_07f8, self.rd32(0x204));
+            // Runq1 intr block at stall (trial150): window+0xc0..0x160.
+            for i in 0..40u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_09a0 + i as u32, self.rd32(0x420c0 + i * 4));
+            }
+            // PDE walk for GP VA (trial149): decode with driver mmu_v1.
+            {
+                let shift = self.maxwell_v1_big_shift();
+                nv_rs_bringup_note(self.pci, 0x4c47_0840, u64::from(shift) as u32);
+                if let Ok(w) = nv_rs_core::gpu::legacy_hal::mmu_v1::walk_va(VA + 0x1000, shift as u8) {
+                    let pde_addr = root + u64::from(w.pde_index) * 8;
+                    let lo = self.pramin_read32(pde_addr);
+                    let hi = self.pramin_read32(pde_addr + 4);
+                    let raw = u64::from(hi) << 32 | u64::from(lo);
+                    let dec = nv_rs_core::gpu::legacy_hal::mmu_v1::decode_pde_multi(raw);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0841, w.pde_index);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0842, lo);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0843, hi);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0844, dec.addr_small as u32);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0845, (dec.addr_small >> 32) as u32);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0846, dec.addr_big as u32);
+                    // First words of the small PT page.
+                    for i in 0..8u64 {
+                        nv_rs_bringup_note(
+                            self.pci,
+                            0x4c47_0850 + i as u32,
+                            self.pramin_read32(dec.addr_small + i * 4),
+                        );
+                    }
+                }
+            }
             // PDB words + USERD GP fields at stall (trial146).
             for i in 0..16u64 {
                 nv_rs_bringup_note(self.pci, 0x4c47_0800 + i as u32, self.pramin_read32(inst + 0x200 + i * 4));
@@ -4318,6 +4357,18 @@ impl LiveEngine {
             nv_rs_bringup_note(self.pci, 0x4c47_0822, self.rd32(0x2a00));
             nv_rs_bringup_note(self.pci, 0x4c47_0823, self.rd32(0x2c00));
             nv_rs_bringup_note(self.pci, 0x4c47_0824, self.rd32(0x2284 + 4 * 8));
+            nv_rs_bringup_note(self.pci, 0x4c47_0825, self.rd32(0x4a00));
+            nv_rs_bringup_note(self.pci, 0x4c47_0826, self.rd32(0x2100));
+            for i in 0..9u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0990 + i as u32, self.rd32(0x2520 + i * 4));
+            }
+            // PDE3 root words: first 8 + around PDE64 (byte 512).
+            for i in 0..8u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0900 + i as u32, self.pramin_read32(root + i * 4));
+            }
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0910 + i as u32, self.pramin_read32(root + 0x1e0 + i * 4));
+            }
             {
                 let rlbuf = self.runlist_bufs[4][(self.runlist_flip[4] ^ 1) as usize];
                 for i in 0..8u64 {
