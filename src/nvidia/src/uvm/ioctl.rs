@@ -344,6 +344,21 @@ pub fn route_of(command: u32) -> Option<&'static Route> {
         .iter()
         .chain(EXT_ROUTES.iter())
         .find(|route| route.command == command)
+        .or_else(|| {
+            // Stock UVM ioctls are _IOWR-encoded; the kernel VFS layer
+            // swallows the raw command value 2 (UVM_RELEASE_VA) before
+            // it reaches any driver, so encoded forms are the only way
+            // nr 2 can arrive. Decode _IOC_NR bits [7:0] as a fallback
+            // (exact matches above win, e.g. UVM_INITIALIZE 0x30000001).
+            if command > 0xff {
+                ROUTES
+                    .iter()
+                    .chain(EXT_ROUTES.iter())
+                    .find(|route| route.command == (command & 0xff))
+            } else {
+                None
+            }
+        })
 }
 
 /// The route of `command` under the active RM API (see `rmapi::abi`).

@@ -869,9 +869,10 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
     fn insert_range(&mut self, index: usize, range: Range) {
         let mut slot = self.range_count;
         while slot > index {
-            // black_box on the index: keep the move a loop, not a `memmove` call the kernel
-            // audit rejects. The element itself moves in registers.
-            self.ranges[slot] = self.ranges[core::hint::black_box(slot - 1)];
+            // black_box on the moved value: keep the move a loop, not a
+            // `memmove` call the kernel audit rejects.
+            let prev = self.ranges[slot - 1];
+            self.ranges[slot] = core::hint::black_box(prev);
             slot -= 1;
         }
         self.ranges[index] = Some(range);
@@ -880,8 +881,11 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
 
     /// Drops the range at `index`, moving the later ranges down.
     fn remove_range(&mut self, index: usize) {
-        for slot in index + 1..self.range_count {
-            self.ranges[slot - 1] = self.ranges[core::hint::black_box(slot)];
+        let mut slot = index;
+        while slot + 1 < self.range_count {
+            let next = self.ranges[slot + 1];
+            self.ranges[slot] = core::hint::black_box(next);
+            slot += 1;
         }
         self.range_count -= 1;
         self.ranges[self.range_count] = None;
@@ -3102,6 +3106,9 @@ impl<const R: usize, const C: usize> KernelFile<R, C> {
         let Some(route) = ioctl::route_for_file(self.r615_uvm_free(), command) else {
             return Ok(-errno::ENOSYS);
         };
+        // Normalize _IOWR-encoded commands to their raw route number for
+        // dispatch (raw nr 2 never reaches us; see ioctl::route_of).
+        let command = route.command;
         if block.len() != route.size {
             return Err(Unavailable("wrong parameter block size"));
         }
