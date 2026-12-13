@@ -59,6 +59,7 @@ mod gpu;
 mod gpu_registry;
 mod gk208_csdata;
 mod gk208_fecs_fw;
+mod gk208_pmu_fw;
 mod gr_bringup;
 mod gsp_bringup;
 #[cfg(not(nv_rs_edu_guest))]

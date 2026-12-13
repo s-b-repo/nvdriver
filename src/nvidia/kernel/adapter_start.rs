@@ -1900,6 +1900,37 @@ fn vbios_exec(
             return None;
         }
         let op = data[offset] as u32;
+        // Log skipped-opcode sites (PLL/IO/I2C/TMDS) for offline analysis:
+        // code 0x4c470700|opcode, value = ROM offset of the opcode.
+        if matches!(
+            op,
+            0x79 | 0x4b
+                | 0x59
+                | 0x87
+                | 0x32
+                | 0x34
+                | 0x4a
+                | 0x51
+                | 0x52
+                | 0x53
+                | 0x54
+                | 0x62
+                | 0x69
+                | 0x78
+                | 0x3b
+                | 0x3c
+                | 0x39
+                | 0x37
+                | 0x3a
+                | 0x4c
+                | 0x4d
+                | 0x4e
+                | 0x5e
+                | 0x4f
+                | 0x50
+        ) {
+            unsafe { nv_rs_bringup_note(pci_tok, 0x4c47_0700 | op, offset as u32) };
+        }
         let rd8 = |o: usize| vbios_rd08(data, offset + o);
         let rd16 = |o: usize| vbios_rd16(data, offset + o);
         let rd32 = |o: usize| vbios_rd32(data, offset + o);
@@ -3082,12 +3113,315 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                     let _ = guard.write(base + 0x1c4, w);
                 }
             };
-            unsafe { nv_rs_bringup_note(pci, 0x4c47_0300, guard.read(0x200).unwrap_or(0xdead)) };
+            // Read with error encoding: Ok(v)=v, Err(e)=0xbadf0000|(e&0xffff),
+            // so a bus-errored BAR0 read is distinguishable from a real 0.
+            let rd_enc = |guard: &mut LockedGpuRegisters, reg: u32| -> u32 {
+                match guard.read(reg) {
+                    Ok(v) => v,
+                    Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                }
+            };
+            let dmem_rd0 = |guard: &mut LockedGpuRegisters, base: u32, addr: u32| -> u32 {
+                match guard.write(base + 0x1c0, (1 << 24) | addr) {
+                    Ok(()) => match guard.read(base + 0x1c4) {
+                        Ok(v) => v,
+                        Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                    },
+                    Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                }
+            };
+            let imem_rd0 = |guard: &mut LockedGpuRegisters, base: u32, tag: u32| -> u32 {
+                match guard.write(base + 0x180, 1 << 24) {
+                    Ok(()) => {
+                        let _ = guard.write(base + 0x188, tag);
+                        match guard.read(base + 0x184) {
+                            Ok(v) => v,
+                            Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                        }
+                    }
+                    Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                }
+            };
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0600, rd_enc(&mut guard, 0x200));
+                nv_rs_bringup_note(pci, 0x4c47_0601, rd_enc(&mut guard, 0x40912c));
+                nv_rs_bringup_note(pci, 0x4c47_0602, rd_enc(&mut guard, 0x409108));
+                nv_rs_bringup_note(pci, 0x4c47_0603, rd_enc(&mut guard, 0x41a12c));
+                nv_rs_bringup_note(pci, 0x4c47_0604, rd_enc(&mut guard, 0x409604));
+            }
+            {
+                // PMU boot (nouveau gk208_pmu: gf100_pmu_enabled/reset +
+                // gt215_pmu_init, embedded fuc5). PMU owns power gating;
+                // GR domain regs read badf until PMU runs.
+                let pmc0 = guard.read(0x200).unwrap_or(0);
+                if pmc0 & 0x2000 != 0 {
+                    let _ = guard.write(0x10a014, 0x0000_ffff);
+                    for _ in 0..2000 {
+                        if guard.read(0x10a04c).unwrap_or(1) == 0 {
+                            break;
+                        }
+                        unsafe { nv_rs_os_busy_us(1000) };
+                    }
+                }
+                // gf100_pmu_reset: mc_disable + mc_enable (PMC bit13).
+                if let Ok(old) = guard.read(0x200) {
+                    let _ = guard.write(0x200, old & !0x2000);
+                }
+                if let Ok(old) = guard.read(0x200) {
+                    let _ = guard.write(0x200, old | 0x2000);
+                }
+                let _ = guard.read(0x200);
+                let mut scrub = 0u32;
+                for _ in 0..2000 {
+                    scrub = guard.read(0x10a10c).unwrap_or(0);
+                    if scrub & 0x6 == 0 {
+                        break;
+                    }
+                    unsafe { nv_rs_os_busy_us(1000) };
+                }
+                let _ = guard.write(0x10a1c0, 0x0100_0000);
+                for &w in &crate::gk208_pmu_fw::GK208_PMU_DATA {
+                    let _ = guard.write(0x10a1c4, w);
+                }
+                let _ = guard.write(0x10a180, 0x0100_0000);
+                {
+                    let mut tag = 0u32;
+                    for (i, &w) in crate::gk208_pmu_fw::GK208_PMU_CODE.iter().enumerate() {
+                        if i & 0x3f == 0 {
+                            let _ = guard.write(0x10a188, tag);
+                            tag += 1;
+                        }
+                        let _ = guard.write(0x10a184, w);
+                    }
+                }
+                let _ = guard.write(0x10a10c, 0);
+                let _ = guard.write(0x10a104, 0);
+                let _ = guard.write(0x10a100, 2);
+                let mut send_cfg = 0u32;
+                for _ in 0..2000 {
+                    send_cfg = guard.read(0x10a4d0).unwrap_or(0);
+                    if send_cfg != 0 {
+                        break;
+                    }
+                    unsafe { nv_rs_os_busy_us(1000) };
+                }
+                let mut recv_cfg = 0u32;
+                for _ in 0..2000 {
+                    recv_cfg = guard.read(0x10a4dc).unwrap_or(0);
+                    if recv_cfg != 0 {
+                        break;
+                    }
+                    unsafe { nv_rs_os_busy_us(1000) };
+                }
+                let _ = guard.write(0x10a010, 0x0000_00e0);
+                unsafe {
+                    nv_rs_bringup_note(pci, 0x4c47_06a0, pmc0);
+                    nv_rs_bringup_note(pci, 0x4c47_06a1, scrub);
+                    nv_rs_bringup_note(pci, 0x4c47_06a2, send_cfg);
+                    nv_rs_bringup_note(pci, 0x4c47_06a3, recv_cfg);
+                    nv_rs_bringup_note(pci, 0x4c47_06a4, rd_enc(&mut guard, 0x10a100));
+                    nv_rs_bringup_note(pci, 0x4c47_06a5, rd_enc(&mut guard, 0x400700));
+                    nv_rs_bringup_note(pci, 0x4c47_06a6, rd_enc(&mut guard, 0x418000));
+                    nv_rs_bringup_note(pci, 0x4c47_06a7, rd_enc(&mut guard, 0x404004));
+                }
+            }
+            {
+                // gk110_pmu_pgob (called from gf100_gr_oneinit): PMC/PMU
+                // power sequence that brings the GR domain out of reset.
+                let mask = |guard: &mut LockedGpuRegisters, reg: u32, m: u32, v: u32| {
+                    if let Ok(old) = guard.read(reg) {
+                        let _ = guard.write(reg, (old & !m) | v);
+                    }
+                };
+                mask(&mut guard, 0x000200, 0x00001000, 0);
+                let _ = guard.read(0x000200);
+                mask(&mut guard, 0x000200, 0x08000000, 0x08000000);
+                unsafe { nv_rs_os_busy_us(50_000) };
+                mask(&mut guard, 0x10a78c, 0x00000002, 0x00000002);
+                mask(&mut guard, 0x10a78c, 0x00000001, 0x00000001);
+                mask(&mut guard, 0x10a78c, 0x00000001, 0x00000000);
+                mask(&mut guard, 0x0206b4, 0x00000000, 0x00000000);
+                const MAGIC: [(u32, u32); 16] = [
+                    (0x020520, 0xfffffffc),
+                    (0x020524, 0xfffffffe),
+                    (0x020524, 0xfffffffc),
+                    (0x020524, 0xfffffff8),
+                    (0x020524, 0xffffffe0),
+                    (0x020530, 0xfffffffe),
+                    (0x02052c, 0xfffffffa),
+                    (0x02052c, 0xfffffff0),
+                    (0x02052c, 0xffffffc0),
+                    (0x02052c, 0xffffff00),
+                    (0x02052c, 0xfffffc00),
+                    (0x02052c, 0xfffcfc00),
+                    (0x02052c, 0xfff0fc00),
+                    (0x02052c, 0xff80fc00),
+                    (0x020528, 0xfffffffe),
+                    (0x020528, 0xfffffffc),
+                ];
+                let mut magic_done = 0u32;
+                for &(addr, data) in &MAGIC {
+                    let _ = guard.write(addr, data);
+                    for _ in 0..2000 {
+                        match guard.read(addr) {
+                            Ok(v) if v & 0x8000_0000 == 0 => break,
+                            _ => unsafe { nv_rs_os_busy_us(1000) },
+                        }
+                    }
+                    magic_done += 1;
+                }
+                mask(&mut guard, 0x10a78c, 0x00000002, 0x00000000);
+                mask(&mut guard, 0x10a78c, 0x00000001, 0x00000001);
+                mask(&mut guard, 0x10a78c, 0x00000001, 0x00000000);
+                mask(&mut guard, 0x000200, 0x08000000, 0x00000000);
+                mask(&mut guard, 0x000200, 0x00001000, 0x00001000);
+                let _ = guard.read(0x000200);
+                unsafe {
+                    nv_rs_bringup_note(pci, 0x4c47_06b0, magic_done);
+                    nv_rs_bringup_note(pci, 0x4c47_06b1, rd_enc(&mut guard, 0x400700));
+                    nv_rs_bringup_note(pci, 0x4c47_06b2, rd_enc(&mut guard, 0x418000));
+                    nv_rs_bringup_note(pci, 0x4c47_06b3, rd_enc(&mut guard, 0x404004));
+                }
+            }
+            // GR-domain probe + nouveau gf100_gr_init pre-ctxctl prelude:
+            // mask 0x400500 clear, then (after packs in nouveau) set
+            // 0x400500=0x10001, 0x400100/0x40013c=all-ones, 0x400124=2.
+            // Write results encoded in notes 0x628.. (0=Ok, else errno).
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0620, rd_enc(&mut guard, 0x400100));
+                nv_rs_bringup_note(pci, 0x4c47_0621, rd_enc(&mut guard, 0x400124));
+                nv_rs_bringup_note(pci, 0x4c47_0622, rd_enc(&mut guard, 0x400500));
+                nv_rs_bringup_note(pci, 0x4c47_0623, rd_enc(&mut guard, 0x400700));
+                nv_rs_bringup_note(pci, 0x4c47_0624, rd_enc(&mut guard, 0x404000));
+                nv_rs_bringup_note(pci, 0x4c47_0625, rd_enc(&mut guard, 0x408000));
+                nv_rs_bringup_note(pci, 0x4c47_0626, rd_enc(&mut guard, 0x400000));
+            }
+            {
+                let werr = |guard: &mut LockedGpuRegisters, reg: u32, val: u32| -> u32 {
+                    match guard.write(reg, val) {
+                        Ok(()) => 0,
+                        Err(e) => (e as u32) & 0xffff,
+                    }
+                };
+                let cur = guard.read(0x400500).unwrap_or(0);
+                unsafe {
+                    nv_rs_bringup_note(
+                        pci,
+                        0x4c47_0628,
+                        werr(&mut guard, 0x400500, cur & !0x0001_0001),
+                    );
+                    nv_rs_bringup_note(pci, 0x4c47_0629, werr(&mut guard, 0x400500, 0x0001_0001));
+                    nv_rs_bringup_note(
+                        pci,
+                        0x4c47_062a,
+                        werr(&mut guard, 0x400100, 0xffff_ffff),
+                    );
+                    nv_rs_bringup_note(
+                        pci,
+                        0x4c47_062b,
+                        werr(&mut guard, 0x40013c, 0xffff_ffff),
+                    );
+                    nv_rs_bringup_note(pci, 0x4c47_062c, werr(&mut guard, 0x400124, 2));
+                }
+            }
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_062d, rd_enc(&mut guard, 0x400500));
+                nv_rs_bringup_note(pci, 0x4c47_062e, rd_enc(&mut guard, 0x400124));
+            }
+            // Clock/power domain probes: GR ENG_CLK/ENG_PWR at 0x20200
+            // (gk104_clkgate), GPC0 base 0x418000, PLL regs, PMU base.
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0630, rd_enc(&mut guard, 0x20200));
+                nv_rs_bringup_note(pci, 0x4c47_0631, rd_enc(&mut guard, 0x20210));
+                nv_rs_bringup_note(pci, 0x4c47_0632, rd_enc(&mut guard, 0x418000));
+                nv_rs_bringup_note(pci, 0x4c47_0633, rd_enc(&mut guard, 0x137000));
+                nv_rs_bringup_note(pci, 0x4c47_0634, rd_enc(&mut guard, 0x132000));
+                nv_rs_bringup_note(pci, 0x4c47_0635, rd_enc(&mut guard, 0x10a000));
+                nv_rs_bringup_note(pci, 0x4c47_0636, rd_enc(&mut guard, 0x137120));
+            }
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0660, rd_enc(&mut guard, 0x00e800));
+                nv_rs_bringup_note(pci, 0x4c47_0661, rd_enc(&mut guard, 0x00e804));
+                nv_rs_bringup_note(pci, 0x4c47_0662, rd_enc(&mut guard, 0x00e820));
+                nv_rs_bringup_note(pci, 0x4c47_0663, rd_enc(&mut guard, 0x1371d0));
+                nv_rs_bringup_note(pci, 0x4c47_0664, rd_enc(&mut guard, 0x137120));
+                nv_rs_bringup_note(pci, 0x4c47_0665, rd_enc(&mut guard, 0x10a100));
+                nv_rs_bringup_note(pci, 0x4c47_0666, rd_enc(&mut guard, 0x404004));
+                nv_rs_bringup_note(pci, 0x4c47_0667, rd_enc(&mut guard, 0x419000));
+                nv_rs_bringup_note(pci, 0x4c47_0640, rd_enc(&mut guard, 0x137100));
+                nv_rs_bringup_note(pci, 0x4c47_0641, rd_enc(&mut guard, 0x137250));
+                nv_rs_bringup_note(pci, 0x4c47_0642, rd_enc(&mut guard, 0x137160));
+                nv_rs_bringup_note(pci, 0x4c47_0643, rd_enc(&mut guard, 0x137004));
+                nv_rs_bringup_note(pci, 0x4c47_0644, rd_enc(&mut guard, 0x137010));
+                nv_rs_bringup_note(pci, 0x4c47_0645, rd_enc(&mut guard, 0x10a12c));
+                nv_rs_bringup_note(pci, 0x4c47_0646, rd_enc(&mut guard, 0x10a108));
+                nv_rs_bringup_note(pci, 0x4c47_0647, rd_enc(&mut guard, 0x418800));
+            }
+            {
+                // gk104_clkgate_enable for GR only: ENG_MANT/FILTER then
+                // ENG_CLK=AUTO (0x20200: mask ff00=4500, mask 00ff=0045).
+                let mask = |guard: &mut LockedGpuRegisters, reg: u32, m: u32, v: u32| -> u32 {
+                    match guard.read(reg) {
+                        Ok(old) => match guard.write(reg, (old & !m) | v) {
+                            Ok(()) => old,
+                            Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                        },
+                        Err(e) => 0xbadf_0000 | ((e as u32) & 0xffff),
+                    }
+                };
+                let _ = &mask;
+                unsafe {
+                    nv_rs_bringup_note(pci, 0x4c47_0639, rd_enc(&mut guard, 0x20200));
+                    nv_rs_bringup_note(pci, 0x4c47_063a, rd_enc(&mut guard, 0x400700));
+                    nv_rs_bringup_note(pci, 0x4c47_063b, rd_enc(&mut guard, 0x418000));
+                }
+            }
+            {
+                // gk104_clk_prog_2 for PLL0 (idx0, GPC clock) with the
+                // existing VBIOS-POST coef at 0x137004: clear sync+enable,
+                // rewrite coef, set enable, poll lock bit17, set sync.
+                let pll = 0x137000u32;
+                let coef = guard.read(pll + 4).unwrap_or(0);
+                let mask = |guard: &mut LockedGpuRegisters, reg: u32, m: u32, v: u32| {
+                    if let Ok(old) = guard.read(reg) {
+                        let _ = guard.write(reg, (old & !m) | v);
+                    }
+                };
+                mask(&mut guard, pll, 0x04, 0);
+                mask(&mut guard, pll, 0x01, 0);
+                let _ = guard.write(pll + 4, coef);
+                mask(&mut guard, pll, 0x01, 0x01);
+                mask(&mut guard, pll, 0x10, 0);
+                let mut locked = 0u32;
+                for _ in 0..2000 {
+                    locked = guard.read(pll).unwrap_or(0);
+                    if locked & 0x0002_0000 != 0 {
+                        break;
+                    }
+                    unsafe { nv_rs_os_busy_us(1000) };
+                }
+                mask(&mut guard, pll, 0x10, 0x10);
+                mask(&mut guard, pll, 0x04, 0x04);
+                unsafe {
+                    nv_rs_bringup_note(pci, 0x4c47_0650, coef);
+                    nv_rs_bringup_note(pci, 0x4c47_0651, locked);
+                    nv_rs_bringup_note(pci, 0x4c47_0652, rd_enc(&mut guard, pll));
+                    nv_rs_bringup_note(pci, 0x4c47_0653, rd_enc(&mut guard, 0x400700));
+                }
+            }
             let _ = guard.write(0x260, 0);
             load_dmem(&mut guard, 0x409000, &crate::gk208_fecs_fw::GK208_FECS_DATA);
             load_imem(&mut guard, 0x409000, &crate::gk208_fecs_fw::GK208_FECS_CODE);
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0605, dmem_rd0(&mut guard, 0x409000, 0));
+                nv_rs_bringup_note(pci, 0x4c47_0606, imem_rd0(&mut guard, 0x409000, 0));
+            }
             load_dmem(&mut guard, 0x41a000, &crate::gk208_fecs_fw::GK208_GPCCS_DATA);
             load_imem(&mut guard, 0x41a000, &crate::gk208_fecs_fw::GK208_GPCCS_CODE);
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_060b, dmem_rd0(&mut guard, 0x41a000, 0));
+                nv_rs_bringup_note(pci, 0x4c47_060c, imem_rd0(&mut guard, 0x41a000, 0));
+            }
             let _ = guard.write(0x260, 1);
             // csdata register lists (nouveau gf100_gr_init_csdata): queue
             // (count,addr) headers into falcon DMEM at `star`.
@@ -3135,10 +3469,25 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             init_csdata(&mut guard, 0x41a000, 0x000, 0x418000, &csd::GK208_CSDATA_GPC_1);
             init_csdata(&mut guard, 0x41a000, 0x004, 0x419800, &csd::GK208_CSDATA_TPC);
             init_csdata(&mut guard, 0x41a000, 0x008, 0x41be00, &csd::GK208_CSDATA_PPC);
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_060e, dmem_rd0(&mut guard, 0x409000, 0));
+                nv_rs_bringup_note(pci, 0x4c47_060f, dmem_rd0(&mut guard, 0x409000, 0x304));
+                nv_rs_bringup_note(pci, 0x4c47_0610, rd_enc(&mut guard, 0x409104));
+                nv_rs_bringup_note(pci, 0x4c47_0611, rd_enc(&mut guard, 0x40910c));
+                nv_rs_bringup_note(pci, 0x4c47_0612, rd_enc(&mut guard, 0x409100));
+                nv_rs_bringup_note(pci, 0x4c47_0613, rd_enc(&mut guard, 0x409000));
+                nv_rs_bringup_note(pci, 0x4c47_0614, rd_enc(&mut guard, 0x260));
+                nv_rs_bringup_note(pci, 0x4c47_0615, rd_enc(&mut guard, 0x400500));
+                nv_rs_bringup_note(pci, 0x4c47_0616, rd_enc(&mut guard, 0x409614));
+            }
             // Start HUB only; hub ucode initializes the GPC falcons itself
             // (nouveau gf100_gr_init_ctxctl_int). Do not start GPCCS here.
+            // ENTRY=0 explicit (generic falcon_init does this; ctxctl_int
+            // relies on the reset default, verify rather than assume).
+            let _ = guard.write(0x409104, 0);
             let _ = guard.write(0x40910c, 0);
             let _ = guard.write(0x409100, 2);
+            unsafe { nv_rs_bringup_note(pci, 0x4c47_0607, rd_enc(&mut guard, 0x409100)) };
             let mut fecs_status = 0u32;
             for _ in 0..2000 {
                 fecs_status = guard.read(0x409800).unwrap_or(0);
@@ -3151,10 +3500,24 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                 gk208_hub_size = guard.read(0x409804).unwrap_or(0);
             }
             unsafe {
-                nv_rs_bringup_note(pci, 0x4c47_0301, fecs_status);
-                nv_rs_bringup_note(pci, 0x4c47_0302, guard.read(0x409100).unwrap_or(0));
-                nv_rs_bringup_note(pci, 0x4c47_0303, gk208_hub_size);
-                nv_rs_bringup_note(pci, 0x4c47_0304, guard.read(0x409800).unwrap_or(0xdead));
+                nv_rs_bringup_note(pci, 0x4c47_0609, fecs_status);
+                nv_rs_bringup_note(pci, 0x4c47_0608, rd_enc(&mut guard, 0x409100));
+                nv_rs_bringup_note(pci, 0x4c47_060a, gk208_hub_size);
+                nv_rs_bringup_note(pci, 0x4c47_060d, rd_enc(&mut guard, 0x409800));
+                nv_rs_bringup_note(pci, 0x4c47_0617, rd_enc(&mut guard, 0x409000));
+                nv_rs_bringup_note(pci, 0x4c47_0618, dmem_rd0(&mut guard, 0x409000, 0));
+                nv_rs_bringup_note(pci, 0x4c47_0619, dmem_rd0(&mut guard, 0x409000, 0x304));
+                nv_rs_bringup_note(pci, 0x4c47_061a, rd_enc(&mut guard, 0x41a100));
+                nv_rs_bringup_note(pci, 0x4c47_061b, rd_enc(&mut guard, 0x409614));
+                // Hub DMEM state after start attempt: cmd_queue (0x10..)
+                // and ctx_current (0x58..) regions, words 0..32.
+                for i in 0..32u32 {
+                    nv_rs_bringup_note(
+                        pci,
+                        0x4c47_0670 + i,
+                        dmem_rd0(&mut guard, 0x409000, i * 4),
+                    );
+                }
             }
             }
         }
