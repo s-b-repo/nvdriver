@@ -210,6 +210,32 @@ pub fn read_vram_bytes_for_family(
     use crate::gpu::chip_arch::ArchFamily;
     let valid = |v: u32| v != 0 && v != 0xffff_ffff && (v >> 20) != 0xbad;
     let bytes = match family {
+        // GK208 (nouveau `gf108_ram_probe_fbp_amount` + `gf100_ram_probe_fbpa_amount`):
+        // per-FBP FBPA count from `0x2243c / 0x22438`, disabled mask at `0x22554`,
+        // amount at `0x11020c + fbpa*0x1000` MiB. No fuse-opt read (which
+        // bus-errors on GK208). Verified live: 0x11020c = 2048 after POST scripts.
+        ArchFamily::Kepler => {
+            let fbpt = read32(0x0002_2438).filter(|&v| valid(v))?;
+            let fbpat = read32(0x0002_243c).filter(|&v| valid(v))?;
+            if fbpt == 0 {
+                return None;
+            }
+            let fbpas_per_fbp = fbpat / fbpt;
+            let fbpao = read32(0x0002_2554).filter(|&v| valid(v)).unwrap_or(0);
+            let mut total_mb = 0u64;
+            for fbp in 0..fbpt {
+                for fbpa in fbp * fbpas_per_fbp..(fbp + 1) * fbpas_per_fbp {
+                    if fbpao & (1u32 << fbpa.min(31)) == 0 {
+                        let raw = read32(0x0011_020c + fbpa * 0x1000).filter(|&v| valid(v))?;
+                        total_mb += u64::from(raw & MAXWELL_FBPA_CSTATUS_MB_MASK);
+                    }
+                }
+            }
+            if total_mb == 0 {
+                return None;
+            }
+            total_mb << 20
+        }
         ArchFamily::Maxwell1 | ArchFamily::Maxwell2 => {
             // An implausible sum (e.g. a nonzero total below 64 MiB) must still reach the
             // 0x100ce0 fallback rather than fail the final range check.
@@ -418,6 +444,34 @@ fn ph400_cstatus_decode_matches_r580_cold_post_and_pre_devinit_observation() {
     // A lost BAR0 must reject admission as well.
     assert_eq!(
         read_vram_bytes_for_family(ArchFamily::Pascal, |_| Some(u32::MAX)),
+        None
+    );
+}
+
+#[test]
+fn kepler_gk208_vram_sizing_matches_gf108_fbpa_probe() {
+    use crate::gpu::chip_arch::ArchFamily;
+    // Live GK208M evidence (GT 740M, POST scripts executed): NUM_FBPS=1,
+    // NUM_FBPAS=1, FBP_DIS_MASK=0, FBPA_CSTATUS[0]=2048 MiB.
+    let regs = |reg: u32| match reg {
+        0x0002_2438 => Some(1),
+        0x0002_243c => Some(1),
+        0x0002_2554 => Some(0),
+        0x0011_020c => Some(2048),
+        _ => None,
+    };
+    assert_eq!(
+        read_vram_bytes_for_family(ArchFamily::Kepler, regs),
+        Some(2048 * 1024 * 1024)
+    );
+    // Bus-error FBPA read (cold, pre-devinit) must reject, never synthesize.
+    assert_eq!(
+        read_vram_bytes_for_family(ArchFamily::Kepler, |reg| match reg {
+            0x0002_2438 => Some(1),
+            0x0002_243c => Some(1),
+            0x0002_2554 => Some(0),
+            _ => Some(0xbadf_3000),
+        }),
         None
     );
 }

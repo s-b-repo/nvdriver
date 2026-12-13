@@ -219,7 +219,7 @@ const INTERFACES:[u64;205]=[
 /// - `OBJPMU` HAL wiring `_nv006032rm`
 /// - `OBJFLCN` HAL wiring `_nv005876rm`
 /// - `OBJGR` HAL wiring `_nv005888rm`
-pub const MAXWELL_PASCAL_PROFILES: [chip::ChipProfile; 11] = [
+pub const MAXWELL_PASCAL_PROFILES: [chip::ChipProfile; 12] = [
     // GM107 (Maxwell 1): HAL index 0x18 (24)
     chip::ChipProfile {
         id: chip::ChipId::Gm107,
@@ -450,5 +450,28 @@ pub const MAXWELL_PASCAL_PROFILES: [chip::ChipProfile; 11] = [
         compute_class: 0xc1c0,
         copy_class: 0xc1b5,
         gpfifo_class: 0xc06f,
+    },
+    // GK208 (Kepler, GT 740M): HAL slot 22 (470.256.02 table row 22).
+    // Shape follows GM108 (impl 8, MMU v1, no ACR); class IDs are the
+    // 470 REA a-series (PR #972 report section 2).
+    chip::ChipProfile {
+        id: chip::ChipId::Gk208,
+        hal_index: 0x16,
+        arch: 0x10,
+        impl_id: 0x08,
+        mmu_version: chip::MmuVersion::V1,
+        va_bits: 40,
+        supports_sparse: false,
+        supports_per_vas_big_page: false,
+        acr_target: chip::AcrFalconTarget::None,
+        acr_bundle_offset: 0,
+        pmu_pri_reset: false,
+        runlist_entry_bytes: 8,
+        max_channels: 0x800,
+        fault_buffer_class: 0,
+        gr_class: 0xa097,
+        compute_class: 0xa0c0,
+        copy_class: 0xa0b5,
+        gpfifo_class: 0xa06f,
     },
 ];

@@ -1122,16 +1122,22 @@ impl KernelGpu {
             let soc = hardware::soc_key(info.boot0);
             // Tuple admission does not establish a live HAL factory or hardware
             // state. Never fabricate factory slots/readiness from this match.
-            if !hardware::CHIPS.iter().any(|t| {
-                if t.soc == 0 {
-                    info.boot42 != 0
-                        && t.architecture != 0
-                        && t.architecture == architecture
-                        && t.implementation == implementation
-                } else {
-                    t.soc == soc
-                }
-            }) {
+            // GK208 (arch 0x10, impl 8) has no 580 CHIPS row; admit that tuple
+            // explicitly (470.256.02 row 22, PR #972 REA) without inventing a
+            // factory slot — first-open dispatch still refuses bring-up below.
+            let gk208_tuple = architecture == 0x10 && implementation == 8 && info.boot42 != 0;
+            if !gk208_tuple
+                && !hardware::CHIPS.iter().any(|t| {
+                    if t.soc == 0 {
+                        info.boot42 != 0
+                            && t.architecture != 0
+                            && t.architecture == architecture
+                            && t.implementation == implementation
+                    } else {
+                        t.soc == soc
+                    }
+                })
+            {
                 return Err(-95);
             }
             // Original PCI probe begins with a conservative 32-bit DMA mask. A

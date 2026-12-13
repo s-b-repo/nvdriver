@@ -70,9 +70,12 @@ impl BootId {
     }
 }
 
-/// GPU architecture families supported by `nvdriver` (Maxwell–Blackwell + 620.70.06 Rubin).
+/// GPU architecture families supported by `nvdriver` (Kepler GK208–Blackwell + 620.70.06 Rubin).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ArchFamily {
+    /// Kepler (`0x10`); only GK208 (`impl 8`, e.g. GT 740M `10de:1292`) is admitted.
+    /// Class IDs are the 470.256.02 REA in `reports/kepler-gk208-470-class-and-arch-REA.md`.
+    Kepler,
     Maxwell1,
     Maxwell2,
     Pascal,
@@ -88,9 +91,10 @@ pub enum ArchFamily {
 }
 
 impl ArchFamily {
-    /// Maps the 6-bit `PMC_BOOT_42` architecture field (`0x11..=0x1c`) to its family.
+    /// Maps the 6-bit `PMC_BOOT_42` architecture field (`0x10..=0x1c`) to its family.
     pub const fn from_boot42_arch(arch: u32) -> Option<Self> {
         match arch {
+            0x10 => Some(Self::Kepler),
             0x11 => Some(Self::Maxwell1),
             0x12 => Some(Self::Maxwell2),
             0x13 => Some(Self::Pascal),
@@ -109,7 +113,7 @@ impl ArchFamily {
     /// GMMU page-table format version for this architecture family.
     pub const fn mmu_format(self) -> MmuFormat {
         match self {
-            Self::Maxwell1 | Self::Maxwell2 => MmuFormat::Ver1,
+            Self::Kepler | Self::Maxwell1 | Self::Maxwell2 => MmuFormat::Ver1,
             Self::Pascal | Self::Volta | Self::Turing | Self::Ampere | Self::Ada => MmuFormat::Ver2,
             Self::Hopper | Self::Blackwell1 | Self::Blackwell2 | Self::Rubin => MmuFormat::Ver3,
         }
@@ -119,7 +123,7 @@ impl ArchFamily {
     pub const fn is_pre_gsp(self) -> bool {
         matches!(
             self,
-            Self::Maxwell1 | Self::Maxwell2 | Self::Pascal | Self::Volta
+            Self::Kepler | Self::Maxwell1 | Self::Maxwell2 | Self::Pascal | Self::Volta
         )
     }
 
@@ -195,6 +199,9 @@ pub const fn is_copy_engine_class(class_id: u16) -> bool {
 /// `rmapi::providers::class_db::map_class_for_arch()` so architecture class tables stay in sync.
 pub const fn arch_classes(family: ArchFamily, boot42_impl: u32) -> (u16, u16, u16, u16) {
     match (family, boot42_impl) {
+        // GK208 (impl 8): 470.256.02 `_nv025566rm`/`_nv020953rm` (PR #972 REA).
+        // Only impl 8 is admitted by `profile_for`; other Kepler impls are rejected there.
+        (ArchFamily::Kepler, _) => (0xa0c0, 0xa097, 0xa06f, 0xa0b5),
         (ArchFamily::Maxwell1, _) => (0xb0c0, 0xb097, 0xb06f, 0xb0b5),
         (ArchFamily::Maxwell2, _) => (0xb1c0, 0xb197, 0xb06f, 0xb0b5),
         (ArchFamily::Pascal, 0) => (0xc0c0, 0xc097, 0xc06f, 0xc0b5),
@@ -214,11 +221,19 @@ pub const fn arch_classes(family: ArchFamily, boot42_impl: u32) -> (u16, u16, u1
 /// Resolves the static HAL profile for any discrete `(boot42_arch, boot42_impl)` pair
 /// supported by NVIDIA 580.178.04.
 pub fn profile_for(boot42_arch: u32, boot42_impl: u32) -> Option<ChipProfile> {
+    // Kepler scope: GK208 only (arch 0x10, impl 8; 470.256.02 row 22). The
+    // 580 HAL table represents this slot as unavailable, so this is an explicit
+    // GK208-scoped deviation, not a general Kepler admission.
+    if boot42_arch == 0x10 && boot42_impl != 8 {
+        return None;
+    }
     let family = ArchFamily::from_boot42_arch(boot42_arch)?;
     let (compute_class, three_d_class, channel_class, copy_engine_class) =
         arch_classes(family, boot42_impl);
     let usermode_class = match family {
-        ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => None,
+        ArchFamily::Kepler | ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => {
+            None
+        }
         ArchFamily::Volta => Some(0xc361),
         ArchFamily::Turing | ArchFamily::Ampere | ArchFamily::Ada => Some(0xc461),
         ArchFamily::Hopper | ArchFamily::Blackwell1 => Some(0xc661),
@@ -476,6 +491,28 @@ mod tests {
         assert_eq!(ad107.copy_engine_class, 0xc7b5);
         assert_eq!(ad107.usermode_class, Some(0xc461));
         assert_eq!(profile_for(0x18, 0x0).unwrap().usermode_class, Some(0xc661));
+    }
+
+    #[test]
+    fn gk208_boot_decode_and_profile_match_470_rea() {
+        // 470.256.02 row 22 (PR #972 REA): GK208 = arch 0x10, impl 0x8.
+        let id = BootId::decode(0x1081_20a1, 0x1080_0000);
+        assert_eq!(id.boot42_arch(), 0x10);
+        assert_eq!(id.implementation, 0x8);
+        assert_eq!(id.arch_family(), Some(ArchFamily::Kepler));
+        assert_eq!(id.boot0_impl, 0x8);
+        let prof = profile_for(0x10, 0x8).expect("GK208 (0x10, 8) must resolve");
+        assert_eq!(prof.family, ArchFamily::Kepler);
+        assert_eq!(prof.compute_class, 0xa0c0);
+        assert_eq!(prof.three_d_class, 0xa097);
+        assert_eq!(prof.channel_class, 0xa06f);
+        assert_eq!(prof.copy_engine_class, 0xa0b5);
+        assert_eq!(prof.usermode_class, None);
+        assert!(prof.family.is_pre_gsp());
+        assert!(!prof.gsp_supported);
+        // Other Kepler impls are out of scope.
+        assert!(profile_for(0x10, 0x6).is_none());
+        assert!(profile_for(0x10, 0x0).is_none());
     }
 
     #[test]

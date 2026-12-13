@@ -78,6 +78,23 @@ impl PdbWords {
             hi: (directory.address >> 32) as u32,
         }
     }
+
+    /// `_nv040835rm` / `_nv040836rm`: Maxwell MMU v1 page directory base words.
+    /// No `PDB_VER2` (bit 10) and no fault-replay bits; `PDB_BIG_PAGE_64K`
+    /// (bit 11) is only set on GM20x+ when per-PDB big-page sizing is active.
+    pub fn new_v1(directory: &PageDir, big_page_64k: bool) -> Self {
+        let mut lo = directory.address as u32 & !0xfff;
+        if directory.sysmem {
+            lo |= PDB_TARGET_SYS_COHERENT | PDB_VOLATILE;
+        }
+        if big_page_64k {
+            lo |= PDB_BIG_PAGE_64K;
+        }
+        Self {
+            lo,
+            hi: ((directory.address >> 32) as u32) & 0xff,
+        }
+    }
 }
 
 /// The base words in the original's order (`kgmmuInstBlkInit_IMPL`): the address limit
@@ -203,6 +220,33 @@ pub fn ramfc_words(
         (0xf4, config | 0x1000),
         word(0xf4),
         word(0xac),
+    ]))
+}
+
+/// Maxwell (`GM107`–`GM206`) RAMFC write sequence: matches `_nv028300rm` on GM107
+/// (`0x48/0x4c/0x00/0x14`, `0x10=0xface`, `0x9c=0x100`, `0x84`, `0x94`, `0x30`, `0xf8`,
+/// `0xe8`, `0xe4`). Slots `0x530`/`0x560`/`0x5a0` (`0xfc`/`0xf4`/`0xac`) are no-op stubs
+/// on GM107 (`_nv028018rm`, `_nv027966rm`, `_nv028289rm`), and Volta-only
+/// `0x218`/`0x220`/`0x224` do not exist.
+pub fn ramfc_words_maxwell(
+    memory: &[u8; RAMFC_IMAGE_BYTES],
+    _parameters: &RamfcParameters,
+    sink: &mut dyn FnMut(Op) -> NvStatus,
+) -> NvStatus {
+    let word = |offset: u32| (offset, get(memory, offset));
+    sink(Op::Write(&[
+        word(0x48),
+        word(0x4c),
+        word(0x00),
+        word(0x14),
+        word(0x10),
+        (0x9c, 0x100),
+        word(0x84),
+        word(0x94),
+        word(0x30),
+        word(0xf8),
+        word(0xe8),
+        word(0xe4),
     ]))
 }
 

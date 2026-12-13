@@ -111,11 +111,14 @@ pub const fn map_class_for_arch(arch: [u32; 3], class: u32) -> Option<u32> {
         0xc397 => Some(three_d as u32),
         0xc3b5 => Some(copy as u32),
         0xc361 => match family {
-            ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => None,
+            ArchFamily::Kepler
+            | ArchFamily::Maxwell1
+            | ArchFamily::Maxwell2
+            | ArchFamily::Pascal => None,
             _ => Some(class),
         },
         0xc369 => match family {
-            ArchFamily::Maxwell1 | ArchFamily::Maxwell2 => None,
+            ArchFamily::Kepler | ArchFamily::Maxwell1 | ArchFamily::Maxwell2 => None,
             ArchFamily::Pascal => Some(0xb069),
             _ => Some(class),
         },

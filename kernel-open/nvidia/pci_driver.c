@@ -190,6 +190,17 @@ static int nv_rs_probe(struct pci_dev *pdev, const struct pci_device_id *id)
     }
     info.vendor = pdev->vendor; info.device = pdev->device;
     info.subvendor = pdev->subsystem_vendor; info.subdevice = pdev->subsystem_device;
+    {
+        /* Read-only probe-time FBPA diagnostic (GK208 sizing investigation):
+         * log the raw FBPA_CSTATUS / FUSE reads in pristine probe state. */
+        u32 fbpa0 = 0, fuse0 = 0, pmc_en = 0;
+        nv_rs_pci_read32(lease, 0x11020c, &fbpa0);
+        nv_rs_pci_read32(lease, 0x21c14, &fuse0);
+        nv_rs_pci_read32(lease, 0x200, &pmc_en);
+        dev_info(&pdev->dev,
+                 "nvdriver: probe-diag fbpa0_11020c=%08x fuse_21c14=%08x pmc_enable=%08x boot0=%08x boot42=%08x\n",
+                 fbpa0, fuse0, pmc_en, info.boot0, info.boot42);
+    }
     error = nv_rs_gpu_owner_create(lease, &info, &owner);
     if (error) goto fail_lease;
     if (nv_rs_acpi_power_register(pdev) < 0)

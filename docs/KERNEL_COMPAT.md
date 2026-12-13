@@ -61,3 +61,18 @@ Where stock NVIDIA `580.178.04` avoids `#if LINUX_VERSION_CODE` guards altogethe
 - Extended section numbering is read from the escape fields rather than from the header counters: when `e_shnum` is `SHN_UNDEF` the real count is in `sh_size` of header 0, and when `e_shstrndx` is an escape value the real string table index is in `sh_link` of header 0 (spec Table 3.5, verified at gabi.xinuos.com/elf/03-sheader.html); a symbol whose `st_shndx` is `SHN_XINDEX` gets its index from the associated `SHT_SYMTAB_SHNDX` (type 18) section. Before this the checker saw no sections on such an object and reported green over an empty set although both data relocations pointed at a `ret` entry. `test_gate_cases.py` builds the object itself because `as` and `ld` cannot emit it. If the escape value has no associated table objdump refuses the file, so the run exits nonzero instead of passing.
 - A raw `st_shndx` in the reserved range `SHN_LORESERVE`..`0xfffe` is a special value, not a section reference, so it is skipped before the section-bounds check; `SHN_XINDEX` can still resolve to a real section index that is numerically inside that range. In the built object 65521 is both `SHN_ABS`'s value and a real section, so the two cases are distinguishable only by reading the value as written. Before this the checker stored the symbol's index only after expansion, so the absolute symbol resolved through the section header table at 65521: measured, the run reported green with 2 recorded targets, one of them a symbol that names no section. The export set keys on the raw value, so absolute protocol names are still counted as defined exports. `test_gate_cases.py` builds the object; the symbol over the code needs a size that spans the section, otherwise objdump prints the whole section as one undecodable blob instead of the `endbr64` entry (measured with symbol size 1, 5 and 14).
 - Code symbols that share an address are recorded through the symbol table, because objdump prints only one symbol per address. A data relocation naming an alias of a symbol objdump already displayed had nothing to match against and was dropped without being recorded, so the ENDBR rule passed over an empty set. `test_gate_cases.py` asserts both alias targets are recorded: the one at the entry is an entry pad, the one inside a multi-byte instruction is recorded as a target that is not one. The entry flag is the symbol's own address (addend 0), not objdump's block header, so an alias is an entry when the symbol it names is one.
+
+## Tested host kernel (GK208 experimental bring-up, 2026-12-13)
+
+- Debian 13 (trixie), `6.12.121+deb13-amd64`, GCC 14.2.0 (matches kernel).
+  `make modules` passes the kernel-module gate (stack 1016 ≤ 1024, IBT
+  enforced) with no new version guards; headers/dkms/dwarves come from apt
+  (`/lib/modules/$(uname -r)/build` must exist).
+- Install the built module by copying `kernel-open/nvidia_rs.ko` to
+  `/lib/modules/$(uname -r)/updates/nvdriver/` and running `depmod -a`;
+  load with `pci_target=0000:01:00.0 hardware_inventory=1` on the GK208M
+  (`10de:1292`) while Intel i915 remains the display driver.
+- `tools/validate_all.sh` on this host: workspace tests pass (2093);
+  the `live` step needs interactive sudo, and `guest_build` needed the
+  `devinit_bringup` module added to `tests/vm/rust_backing.rs` (landed).
+  A full green `validate_all.sh` re-run is still pending.

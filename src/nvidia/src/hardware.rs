@@ -146,6 +146,19 @@ pub const CMP_UNLOCK_PRODUCTS: &[Product] = &[
     },
 ];
 
+/// Kepler GK208 products admitted ahead of the 580 legacy blacklist.
+/// `10de:1292` (GeForce GT 740M / GK208M) is in the 580 `LEGACY` table
+/// (branch 8, generic subdevice) but was supported through 470.256.02.
+/// Admission here is scoped to this device only; class/HAL evidence is the
+/// 470.256.02 REA in `reports/kepler-gk208-470-class-and-arch-REA.md`.
+pub const GK208_PRODUCTS: &[Product] = &[Product {
+    device: 0x1292,
+    subvendor: None,
+    subdevice: None,
+    name: "NVIDIA GeForce GT 740M (GK208M Kepler)",
+    route: Route::Proprietary,
+}];
+
 /// Product listing is scope metadata, not proof the replacement can drive this GPU.
 pub fn product(device: u16, subvendor: u16, subdevice: u16) -> Option<&'static Product> {
     let mut generic = None;
@@ -182,7 +195,10 @@ pub fn product(device: u16, subvendor: u16, subdevice: u16) -> Option<&'static P
     if generic.is_some() {
         return generic;
     }
-    CMP_UNLOCK_PRODUCTS.iter().find(|p| p.device == device)
+    CMP_UNLOCK_PRODUCTS
+        .iter()
+        .find(|p| p.device == device)
+        .or_else(|| GK208_PRODUCTS.iter().find(|p| p.device == device))
 }
 /// Original rm_is_supported_pci_device legacy blacklist. Unknown current IDs may pass.
 pub fn pci_admitted(
@@ -197,6 +213,9 @@ pub fn pci_admitted(
         return false;
     }
     if CMP_UNLOCK_PRODUCTS.iter().any(|p| p.device == device) {
+        return true;
+    }
+    if GK208_PRODUCTS.iter().any(|p| p.device == device) {
         return true;
     }
     let index = &generated::LEGACY_INDEX;
@@ -383,7 +402,9 @@ mod tests {
                     return Some(p);
                 }
             }
-            generic.or_else(|| CMP_UNLOCK_PRODUCTS.iter().find(|p| p.device == d))
+            generic
+                .or_else(|| CMP_UNLOCK_PRODUCTS.iter().find(|p| p.device == d))
+                .or_else(|| GK208_PRODUCTS.iter().find(|p| p.device == d))
         }
         fn check(d: u16, v: u16, s: u16) {
             match (product(d, v, s), old_product(d, v, s)) {
@@ -405,6 +426,7 @@ mod tests {
             }
             let old = d > 0x1f
                 && (CMP_UNLOCK_PRODUCTS.iter().any(|p| p.device == d)
+                    || GK208_PRODUCTS.iter().any(|p| p.device == d)
                     || !LEGACY.iter().any(|r| {
                         r.device == d
                             && r.branch != 0
@@ -443,6 +465,16 @@ mod tests {
         assert_eq!(rtx3050m.route, Route::BothGsp);
         assert!(pci_admitted(3, 2, 0x10de, 0x25a2, 0x1028, 0x0b19));
         assert!(product(0xffff, 0, 0).is_none());
+    }
+    #[test]
+    fn gk208_gt740m_is_admitted_ahead_of_legacy_blacklist() {
+        let card = product(0x1292, 0x1179, 0xfa47).expect("GT 740M product entry");
+        assert_eq!(card.name, "NVIDIA GeForce GT 740M (GK208M Kepler)");
+        assert!(pci_admitted(3, 2, 0x10de, 0x1292, 0x1179, 0xfa47));
+        assert!(pci_admitted(3, 0, 0x10de, 0x1292, 0, 0));
+        // GK208 admission does not generalize to other legacy Kepler IDs
+        // (0x1180 = GK104, legacy branch 8 generic row).
+        assert!(!pci_admitted(3, 2, 0x10de, 0x1180, 0, 0));
     }
     #[test]
     fn tesla_m10_is_listed() {

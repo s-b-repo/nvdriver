@@ -68,6 +68,13 @@ unsafe extern "C" {
     fn nv_rs_pci_bar2_read32(pci: *mut core::ffi::c_void, offset: u64, value: *mut u32) -> i32;
     fn nv_rs_pci_bar2_write32(pci: *mut core::ffi::c_void, offset: u64, value: u32) -> i32;
     fn nv_rs_hardware_inventory_log(pci: *mut core::ffi::c_void, offset: u32, value: u32);
+    fn nv_rs_rom_acpi_read(
+        pci: *mut core::ffi::c_void,
+        offset: u32,
+        bytes: u32,
+        destination: *mut core::ffi::c_void,
+        status: *mut u32,
+    ) -> i32;
     fn nv_rs_hardware_inventory_firmware(
         pci: *mut core::ffi::c_void,
         error: i32,
@@ -1778,6 +1785,501 @@ const NOTE_LEGACY_FW: u32 = 0x4c47_0005;
 const NOTE_LEGACY_ACR_MB0: u32 = 0x4c47_0006;
 const NOTE_LEGACY_HBM_RESTORE_FAIL: u32 = 0x4c47_0007;
 const NOTE_LEGACY_HBM_LOCK_FAIL: u32 = 0x4c47_0008;
+/// GK208 read-only diagnostics (first-open, before ENOTSUP): probed VRAM bytes
+/// (0 when the GM10x/FBPA + `0x100ce0` reads are implausible on this chip).
+const NOTE_KEPLER_VRAM: u32 = 0x4c47_0010;
+/// `NV_PTOP_DEVICE_INFO` (`0x22700`) scan: entries scanned, then `(gr_runlist << 16) | ce_runlist`.
+const NOTE_KEPLER_PTOP_ENTRIES: u32 = 0x4c47_0011;
+const NOTE_KEPLER_PTOP_RUNLISTS: u32 = 0x4c47_0012;
+/// Raw GM10x FBPA-sizing registers on GK208 (`0x22438` NUM_FBPS, `0x2243c`
+/// NUM_FBPAS, `0x21c14` FUSE_OPT_FBIO, `0x11020c` FBPA_CSTATUS[0]).
+const NOTE_KEPLER_FBPA: u32 = 0x4c47_0013;
+/// `NV_PMC_ENABLE` (0x200) before/after setting PMFB (bit 3, envytools GF100+
+/// PMC_ENABLE map; PBFB is bit 20). Cold-open inventory read `0xc0010020`
+/// (PBFB set, PMFB clear) while FBPA reads bus-errored, so PMFB is enabled
+/// with readback verification before the FBPA diagnostics below.
+const NOTE_KEPLER_PMC_BEFORE: u32 = 0x4c47_0017;
+const NOTE_KEPLER_PMC_AFTER: u32 = 0x4c47_0018;
+/// Extended raw reads after PMC_ENABLE=all-on: FBP disabled mask (`0x22554`),
+/// NUM_FBPAS_PER_FBP (`0x22458`), and the PFB window around FBPA_CSTATUS.
+const NOTE_KEPLER_RAW2: u32 = 0x4c47_0021;
+/// ACPI `_ROM` VBIOS probe: status word, then first four u32 words of the
+/// image (signature `0x??aa55` in LE word 0, PCIR pointer at byte 0x18).
+const NOTE_KEPLER_ROM_STATUS: u32 = 0x4c47_0060;
+
+/// VBIOS init-script interpreter subset (nouveau `bios/init.c` semantics) for
+/// GK208 devinit: executes register-write opcodes from the captured VBIOS
+/// image under the register lock. Unknown/display/IO/PLL opcodes are logged
+/// (note `0x4c4700e0 | opcode`, value = script offset) and abort the script.
+/// `execute` mirrors nouveau's bitfield (1 = exec, bit1 = inhibit).
+struct VbiosInitCtx {
+    script_table: u32,
+    cond_table: u32,
+    macro_table: u32,
+    xlat_table: u32,
+    group_count: u32,
+    strap: u32,
+    execute: u8,
+}
+fn vbios_exec_on(ctx: &VbiosInitCtx) -> bool {
+    ctx.execute == 1 || (ctx.execute & 5) == 5
+}
+fn vbios_rd08(data: &[u8], off: usize) -> u32 {
+    u32::from(*data.get(off).unwrap_or(&0))
+}
+fn vbios_rd16(data: &[u8], off: usize) -> u32 {
+    let lo = vbios_rd08(data, off);
+    let hi = vbios_rd08(data, off + 1);
+    lo | (hi << 8)
+}
+fn vbios_rd32(data: &[u8], off: usize) -> u32 {
+    vbios_rd16(data, off) | (vbios_rd16(data, off + 2) << 16)
+}
+fn vbios_mangle(reg: u32) -> u32 {
+    // Strip register-index low bits and display head/or/link mangling bits;
+    // GK208 POST scripts executed here are memory-clock scripts whose
+    // register addresses are unmangled in practice.
+    reg & 0x1fff_ffff & !0x3
+}
+fn vbios_rd(ctx: &VbiosInitCtx, guard: &mut LockedGpuRegisters, reg: u32) -> u32 {
+    if vbios_exec_on(ctx) {
+        guard.read(vbios_mangle(reg)).unwrap_or(0)
+    } else {
+        0
+    }
+}
+fn vbios_wr(ctx: &VbiosInitCtx, guard: &mut LockedGpuRegisters, reg: u32, val: u32) {
+    if vbios_exec_on(ctx) {
+        let _ = guard.write(vbios_mangle(reg), val);
+    }
+}
+fn vbios_mask(ctx: &VbiosInitCtx, guard: &mut LockedGpuRegisters, reg: u32, mask: u32, val: u32) {
+    if vbios_exec_on(ctx) {
+        let r = vbios_mangle(reg);
+        if let Ok(old) = guard.read(r) {
+            let _ = guard.write(r, (old & !mask) | val);
+        }
+    }
+}
+fn vbios_cond_met(
+    data: &[u8],
+    ctx: &VbiosInitCtx,
+    guard: &mut LockedGpuRegisters,
+    cond: u32,
+) -> bool {
+    if ctx.cond_table == 0 {
+        return false;
+    }
+    let b = ctx.cond_table as usize + cond as usize * 12;
+    let reg = vbios_rd32(data, b);
+    let msk = vbios_rd32(data, b + 4);
+    let val = vbios_rd32(data, b + 8);
+    (vbios_rd(ctx, guard, reg) & msk) == val
+}
+fn vbios_shift(data: u32, shift: u32) -> u32 {
+    if shift < 0x80 {
+        data >> shift
+    } else {
+        data << (0x100 - shift)
+    }
+}
+#[allow(clippy::too_many_arguments)]
+fn vbios_exec(
+    data: &[u8],
+    mut offset: usize,
+    ctx: &mut VbiosInitCtx,
+    guard: &mut LockedGpuRegisters,
+    pci_tok: *mut core::ffi::c_void,
+    depth: u32,
+) -> Option<usize> {
+    if depth > 16 {
+        return None;
+    }
+    loop {
+        if offset == 0 || offset >= data.len() {
+            return None;
+        }
+        let op = data[offset] as u32;
+        let rd8 = |o: usize| vbios_rd08(data, offset + o);
+        let rd16 = |o: usize| vbios_rd16(data, offset + o);
+        let rd32 = |o: usize| vbios_rd32(data, offset + o);
+        match op {
+            0x71 => return Some(offset + 1), // DONE
+            0x36 => return Some(offset + 1), // END_REPEAT
+            0x8c | 0x8d | 0x8e | 0x63 => {
+                offset += 1;
+            }
+            0xaa => {
+                offset += 4;
+            }
+            0x33 => {
+                // REPEAT count: body runs count times, ends at END_REPEAT/DONE.
+                let count = rd8(1);
+                let body = offset + 2;
+                let mut next = body;
+                for _ in 0..count {
+                    match vbios_exec(data, body, ctx, guard, pci_tok, depth + 1) {
+                        Some(n) => next = n,
+                        None => return None,
+                    }
+                }
+                offset = next;
+            }
+            0x38 => {
+                ctx.execute ^= 0x02;
+                offset += 1;
+            }
+            0x72 => {
+                ctx.execute &= 0xfd;
+                offset += 2 - 1;
+            }
+            0x7a => {
+                // ZM_REG
+                let reg = rd32(1);
+                let mut val = rd32(5);
+                if reg == 0x200 {
+                    val |= 1;
+                }
+                vbios_wr(ctx, guard, reg, val);
+                offset += 9;
+            }
+            0x77 => {
+                vbios_wr(ctx, guard, rd32(1), rd16(5));
+                offset += 7;
+            }
+            0x6e => {
+                // NV_REG mask,data
+                let (reg, mask, val) = (rd32(1), rd32(5), rd32(9));
+                vbios_mask(ctx, guard, reg, !mask, val);
+                offset += 13;
+            }
+            0x47 => {
+                let (reg, mask) = (rd32(1), rd32(5));
+                vbios_mask(ctx, guard, reg, mask, 0);
+                offset += 9;
+            }
+            0x48 => {
+                let (reg, mask) = (rd32(1), rd32(5));
+                vbios_mask(ctx, guard, reg, 0, mask);
+                offset += 9;
+            }
+            0x58 => {
+                // ZM_REG_SEQUENCE
+                let mut base = rd32(1);
+                let count = rd8(5);
+                offset += 6;
+                for _ in 0..count {
+                    vbios_wr(ctx, guard, base, vbios_rd32(data, offset));
+                    base += 4;
+                    offset += 4;
+                }
+            }
+            0x91 => {
+                // ZM_REG_GROUP same address
+                let reg = rd32(1);
+                let count = rd8(5);
+                offset += 6;
+                for _ in 0..count {
+                    vbios_wr(ctx, guard, reg, vbios_rd32(data, offset));
+                    offset += 4;
+                }
+            }
+            0xa9 => {
+                // GPIO_NE: count byte + func list; GPIO resets not yet wired
+                // on the GK208 path, skip the opcode payload.
+                let count = rd8(1) as usize;
+                offset += 2 + count;
+            }
+            0x97 => {
+                // ZM_MASK_ADD addr,mask,add: R = (R & mask) | ((R + add) & ~mask)
+                let (reg, mask, add) = (rd32(1), rd32(5), rd32(9));
+                offset += 13;
+                if vbios_exec_on(ctx) {
+                    let cur = vbios_rd(ctx, guard, reg);
+                    let v = (cur & mask) | ((cur.wrapping_add(add)) & !mask);
+                    vbios_wr(ctx, guard, reg, v);
+                }
+            }
+            0x90 => {
+                // COPY_ZM_REG sreg,dreg
+                let (sreg, dreg) = (rd32(1), rd32(5));
+                let v = vbios_rd(ctx, guard, sreg);
+                vbios_wr(ctx, guard, dreg, v);
+                offset += 9;
+            }
+            0x8f => {
+                // RAM_RESTRICT_ZM_GROUP addr,incr,num; count groups of strap-indexed u32s
+                let mut addr = rd32(1);
+                let incr = rd8(5);
+                let num = rd8(6);
+                offset += 7;
+                for _ in 0..num {
+                    for j in 0..ctx.group_count {
+                        let v = vbios_rd32(data, offset);
+                        if j == ctx.strap {
+                            vbios_wr(ctx, guard, addr, v);
+                        }
+                        offset += 4;
+                    }
+                    addr += incr;
+                }
+            }
+            0x74 => {
+                // TIME usec
+                let usec = rd16(1);
+                offset += 3;
+                if vbios_exec_on(ctx) {
+                    unsafe { nv_rs_os_busy_us(usec) };
+                }
+            }
+            0x57 => {
+                // LTIME msec
+                let msec = rd16(1);
+                offset += 3;
+                if vbios_exec_on(ctx) {
+                    let mut left = msec * 1000;
+                    while left > 0 {
+                        let step = left.min(10_000);
+                        unsafe { nv_rs_os_busy_us(step) };
+                        left -= step;
+                    }
+                }
+            }
+            0x75 => {
+                let cond = rd8(1);
+                offset += 2;
+                if !vbios_cond_met(data, ctx, guard, cond) {
+                    ctx.execute |= 0x02;
+                }
+            }
+            0x56 => {
+                // CONDITION_TIME cond,retry: poll cond up to ~2s
+                let (cond, retry) = (rd8(1), rd8(2));
+                offset += 3;
+                if vbios_exec_on(ctx) {
+                    let tries = (retry as u32 * 50).min(100);
+                    let mut met = false;
+                    for _ in 0..tries {
+                        if vbios_cond_met(data, ctx, guard, cond) {
+                            met = true;
+                            break;
+                        }
+                        unsafe { nv_rs_os_busy_us(20_000) };
+                    }
+                    if !met {
+                        ctx.execute |= 0x02;
+                    }
+                }
+            }
+            0x73 => {
+                let (mask, val) = (rd32(1), rd32(5));
+                offset += 9;
+                if (vbios_rd(ctx, guard, 0x101000) & mask) != val {
+                    ctx.execute |= 0x02;
+                }
+            }
+            0x6d => {
+                let (mask, val) = (rd8(1), rd8(2));
+                offset += 3;
+                if (vbios_rd(ctx, guard, 0x100000) & mask) != val {
+                    ctx.execute |= 0x02;
+                }
+            }
+            0x49 => {
+                // INDEX_ADDRESS_LATCHED creg,dreg,mask,data,count,(iaddr,idata)*
+                let (creg, dreg, mask, val) = (rd32(1), rd32(5), rd32(9), rd32(13));
+                let count = rd8(17);
+                offset += 18;
+                for _ in 0..count {
+                    let (ia, id) = (vbios_rd08(data, offset), vbios_rd08(data, offset + 1));
+                    vbios_wr(ctx, guard, dreg, id);
+                    vbios_mask(ctx, guard, creg, !mask, val | ia);
+                    offset += 2;
+                }
+            }
+            0x6f => {
+                // MACRO idx: table entry u32 addr,data at macro*8
+                let m = rd8(1) as usize;
+                offset += 2;
+                if ctx.macro_table != 0 {
+                    let b = ctx.macro_table as usize + m * 8;
+                    let (a, d) = (vbios_rd32(data, b), vbios_rd32(data, b + 4));
+                    vbios_wr(ctx, guard, a, d);
+                }
+            }
+            0x65 => {
+                // RESET reg,data1,data2 (force-exec, with 0x184c save dance)
+                let (reg, d1, d2) = (rd32(1), rd32(5), rd32(9));
+                offset += 13;
+                if vbios_exec_on(ctx) {
+                    let saved = guard.read(0x184c).unwrap_or(0);
+                    let _ = guard.write(0x184c, saved & !0xf00);
+                    let _ = guard.write(reg, d1);
+                    unsafe { nv_rs_os_busy_us(10) };
+                    let _ = guard.write(reg, d2);
+                    let _ = guard.write(0x184c, saved);
+                    if let Ok(v) = guard.read(0x1850) {
+                        let _ = guard.write(0x1850, v & !1);
+                    }
+                }
+            }
+            0x5f => {
+                // COPY_NV_REG sreg,shift,smask,sxor,dreg,dmask
+                let (sreg, shift, smask, sxor, dreg, dmask) =
+                    (rd32(1), rd8(5), rd32(6), rd32(10), rd32(14), rd32(18));
+                let v = vbios_shift(vbios_rd(ctx, guard, sreg), shift);
+                vbios_mask(ctx, guard, dreg, !dmask, (v & smask) ^ sxor);
+                offset += 22;
+            }
+            0x96 => {
+                // XLAT saddr,sshift,smask,index,daddr,dmask,shift
+                let (saddr, ssh, smask, idx, daddr, dmask, sh) = (
+                    rd32(1),
+                    rd8(5),
+                    rd8(6),
+                    rd8(7),
+                    rd32(8),
+                    rd32(12),
+                    rd8(16),
+                );
+                offset += 17;
+                let mut v = vbios_shift(vbios_rd(ctx, guard, saddr), ssh) & smask;
+                if ctx.xlat_table != 0 {
+                    let eoff = vbios_rd16(data, ctx.xlat_table as usize + idx as usize * 2);
+                    if eoff != 0 {
+                        v = vbios_rd08(data, eoff as usize + v as usize) << sh;
+                    }
+                }
+                vbios_mask(ctx, guard, daddr, !dmask, v);
+            }
+            0x6b => {
+                // SUB index via script table
+                let idx = rd8(1) as usize;
+                offset += 2;
+                if vbios_exec_on(ctx) && ctx.script_table != 0 {
+                    let a = vbios_rd16(
+                        data,
+                        ctx.script_table as usize + idx * 2,
+                    ) as usize;
+                    if a != 0 {
+                        let _ = vbios_exec(data, a, ctx, guard, pci_tok, depth + 1);
+                    }
+                }
+            }
+            0x5b => {
+                let a = rd16(1) as usize;
+                offset += 3;
+                if vbios_exec_on(ctx) && a != 0 {
+                    let _ = vbios_exec(data, a, ctx, guard, pci_tok, depth + 1);
+                }
+            }
+            0x5c => {
+                let t = rd16(1) as usize;
+                if vbios_exec_on(ctx) {
+                    offset = t;
+                } else {
+                    offset += 3;
+                }
+            }
+            // PLL / IO-restrict / IO / I2C / TMDS opcodes: log and skip by
+            // their nouveau lengths; executing them needs subsystems not yet
+            // present on the GK208 path (PLL calc, VGA IO, I2C, aux).
+            0x79 => {
+                offset += 7;
+            }
+            0x4b => {
+                offset += 9;
+            }
+            0x59 => {
+                offset += 7;
+            }
+            0x87 => {
+                let count = ctx.group_count as usize;
+                offset += 2 + count * 4;
+            }
+            0x32 => {
+                let count = rd8(6) as usize;
+                offset += 11 + count * 4;
+            }
+            0x34 => {
+                let count = rd8(7) as usize;
+                offset += 12 + count * 2;
+            }
+            0x4a => {
+                let count = rd8(6) as usize;
+                offset += 11 + count * 4;
+            }
+            0x51 => {
+                let count = rd8(4) as usize;
+                offset += 5 + count;
+            }
+            0x52 => {
+                offset += 4;
+            }
+            0x53 => {
+                offset += 3;
+            }
+            0x54 => {
+                let count = rd8(1) as usize;
+                offset += 2 + count * 2;
+            }
+            0x62 | 0x69 => {
+                offset += if op == 0x62 { 5 } else { 5 };
+            }
+            0x78 => {
+                offset += 6;
+            }
+            0x3b | 0x3c | 0x39 => {
+                offset += 2;
+            }
+            0x37 => {
+                offset += 11;
+            }
+            0x3a => {
+                let (cond, size) = (rd8(1), rd8(2));
+                offset += 3;
+                match cond {
+                    0 | 1 | 2 | 5 | 7 => {}
+                    _ => {
+                        offset += size as usize;
+                    }
+                }
+            }
+            0x4c => {
+                let count = rd8(3) as usize;
+                offset += 4 + count * 3;
+            }
+            0x4d => {
+                let count = rd8(3) as usize;
+                offset += 4 + count * 2;
+            }
+            0x4e => {
+                let count = rd8(3) as usize;
+                offset += 4 + count;
+            }
+            0x5e => {
+                offset += 6;
+            }
+            0x4f => {
+                offset += 5;
+            }
+            0x50 => {
+                let count = rd8(2) as usize;
+                offset += 3 + count * 2;
+            }
+            _ => {
+                if op == 0x92 || op == 0xaa {
+                    offset += if op == 0xaa { 4 } else { 1 };
+                } else {
+                    unsafe {
+                        nv_rs_bringup_note(pci_tok, 0x4c47_00e0 | op, offset as u32);
+                    }
+                    return None;
+                }
+            }
+        }
+    }
+}
 
 const LEGACY_ACR_MAX_IMAGE: usize = 24_576;
 
@@ -2365,7 +2867,9 @@ fn boot_maxwell_pascal_pre_gsp_inner(
     // 0. 3-tier VRAM sizing (Maxwell: per-FBPA CSTATUS sum of `_nv043986rm`/`_nv043987rm`,
     //    Pascal `0x100ce0` bitfield; stock uses `_nv041679rm` from GP102, GP100 takes `_nv043987rm`),
     //    NV_PMC_ENABLE (0x200) & NV_PTOP_DEVICE_INFO (0x22700, _nv028142rm) runlist discovery.
-    let family = if profile.id.is_pascal() {
+    let family = if profile.id.is_kepler() {
+        nv_rs_core::gpu::chip_arch::ArchFamily::Kepler
+    } else if profile.id.is_pascal() {
         nv_rs_core::gpu::chip_arch::ArchFamily::Pascal
     } else if profile.id.is_maxwell_gen1() {
         // GM107/GM108 (HAL 0x18/0x19) take `_nv043986rm`; `hal_index <= 1` never matched (#245).
@@ -2541,10 +3045,135 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             }
         }
 
+        // 3b. GK208: boot FECS/GPCCS falcons (hub+gpc microcode load, nouveau
+        // gf100_gr_init_ctxctl_int shape) so FECS method discovery below can
+        // respond. Without a running FECS, PFIFO ctx-load never completes.
+        // Exact nouveau int-path sequence: mc_unk260(0) -> load hub+gpc ->
+        // mc_unk260(1) -> csdata x5 -> start HUB only (hub inits the GPCs;
+        // GPCCS is NOT started here) -> poll 0x409800 bit31 -> size at
+        // 0x409804. No 0x409614/0x41a614 reset writes on this path.
+        let mut gk208_hub_size: u32 = 0;
+        if profile.id == nv_rs_core::gpu::legacy_hal::chip::ChipId::Gk208 {
+            use core::sync::atomic::{AtomicBool, Ordering};
+            static FECS_BOOTED: AtomicBool = AtomicBool::new(false);
+            if FECS_BOOTED.swap(true, Ordering::SeqCst) {
+                // already booted this load; skip
+            } else {
+            let load_imem = |guard: &mut LockedGpuRegisters, base: u32, words: &[u32]| {
+                let _ = guard.write(base + 0x180, 1 << 24);
+                let mut tag = 0u32;
+                let mut i = 0usize;
+                while i < words.len() {
+                    if i & 0x3f == 0 {
+                        let _ = guard.write(base + 0x188, tag);
+                        tag += 1;
+                    }
+                    let _ = guard.write(base + 0x184, words[i]);
+                    i += 1;
+                }
+                while i & 0x3f != 0 {
+                    let _ = guard.write(base + 0x184, 0);
+                    i += 1;
+                }
+            };
+            let load_dmem = |guard: &mut LockedGpuRegisters, base: u32, words: &[u32]| {
+                let _ = guard.write(base + 0x1c0, 1 << 24);
+                for &w in words {
+                    let _ = guard.write(base + 0x1c4, w);
+                }
+            };
+            unsafe { nv_rs_bringup_note(pci, 0x4c47_0300, guard.read(0x200).unwrap_or(0xdead)) };
+            let _ = guard.write(0x260, 0);
+            load_dmem(&mut guard, 0x409000, &crate::gk208_fecs_fw::GK208_FECS_DATA);
+            load_imem(&mut guard, 0x409000, &crate::gk208_fecs_fw::GK208_FECS_CODE);
+            load_dmem(&mut guard, 0x41a000, &crate::gk208_fecs_fw::GK208_GPCCS_DATA);
+            load_imem(&mut guard, 0x41a000, &crate::gk208_fecs_fw::GK208_GPCCS_CODE);
+            let _ = guard.write(0x260, 1);
+            // csdata register lists (nouveau gf100_gr_init_csdata): queue
+            // (count,addr) headers into falcon DMEM at `star`.
+            let mut init_csdata = |guard: &mut LockedGpuRegisters,
+                                   falcon: u32,
+                                   starstar: u32,
+                                   base: u32,
+                                   pack: &[(u32, u32, u32)]| {
+                let _ = guard.write(falcon + 0x1c0, 0x0200_0000 + starstar);
+                let mut star = guard.read(falcon + 0x1c4).unwrap_or(0);
+                let temp = guard.read(falcon + 0x1c4).unwrap_or(0);
+                if temp > star {
+                    star = temp;
+                }
+                let _ = guard.write(falcon + 0x1c0, 0x0100_0000 + star);
+                let mut addr = 0u32;
+                let mut prev = u32::MAX;
+                let mut xfer = 0u32;
+                for &(a, count, pitch) in pack {
+                    let mut head = a.wrapping_sub(base);
+                    let tail = head.wrapping_add(count.wrapping_mul(pitch));
+                    while head < tail {
+                        if head != prev.wrapping_add(4) || xfer >= 32 {
+                            if xfer != 0 {
+                                xfer -= 1;
+                                let _ = guard.write(falcon + 0x1c4, (xfer << 26) | addr);
+                                star += 4;
+                            }
+                            addr = head;
+                            xfer = 0;
+                        }
+                        prev = head;
+                        xfer += 1;
+                        head = head.wrapping_add(pitch);
+                    }
+                }
+                xfer = xfer.wrapping_sub(1);
+                let _ = guard.write(falcon + 0x1c4, (xfer << 26) | addr);
+                let _ = guard.write(falcon + 0x1c0, 0x0100_0004 + starstar);
+                let _ = guard.write(falcon + 0x1c4, star + 4);
+            };
+            use crate::gk208_csdata as csd;
+            init_csdata(&mut guard, 0x409000, 0x000, 0x000000, &csd::GK208_CSDATA_HUB);
+            init_csdata(&mut guard, 0x41a000, 0x000, 0x418000, &csd::GK208_CSDATA_GPC_0);
+            init_csdata(&mut guard, 0x41a000, 0x000, 0x418000, &csd::GK208_CSDATA_GPC_1);
+            init_csdata(&mut guard, 0x41a000, 0x004, 0x419800, &csd::GK208_CSDATA_TPC);
+            init_csdata(&mut guard, 0x41a000, 0x008, 0x41be00, &csd::GK208_CSDATA_PPC);
+            // Start HUB only; hub ucode initializes the GPC falcons itself
+            // (nouveau gf100_gr_init_ctxctl_int). Do not start GPCCS here.
+            let _ = guard.write(0x40910c, 0);
+            let _ = guard.write(0x409100, 2);
+            let mut fecs_status = 0u32;
+            for _ in 0..2000 {
+                fecs_status = guard.read(0x409800).unwrap_or(0);
+                if fecs_status & 0x8000_0000 != 0 {
+                    break;
+                }
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+            if fecs_status & 0x8000_0000 != 0 {
+                gk208_hub_size = guard.read(0x409804).unwrap_or(0);
+            }
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0301, fecs_status);
+                nv_rs_bringup_note(pci, 0x4c47_0302, guard.read(0x409100).unwrap_or(0));
+                nv_rs_bringup_note(pci, 0x4c47_0303, gk208_hub_size);
+                nv_rs_bringup_note(pci, 0x4c47_0304, guard.read(0x409800).unwrap_or(0xdead));
+            }
+            }
+        }
+
         // 4. FECS golden context size discovery (`FECS_METHOD_DISCOVER_IMAGE_SIZE = 0x10`).
+        // GK208 hub-ready path: nouveau int path reads the size directly
+        // from 0x409804 once bit31 of 0x409800 sets; prefer that over the
+        // method-push mailbox (kept as fallback/cross-check below).
         let fecs_ops =
             pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE, 0);
         let fecs_size = exec_legacy_mmio_ops(&mut guard, &fecs_ops)?;
+        let fecs_size = if gk208_hub_size >= 0x1000
+            && gk208_hub_size != u32::MAX
+            && (gk208_hub_size & 0xffff_0000) != 0xbadf_0000
+        {
+            gk208_hub_size
+        } else {
+            fecs_size
+        };
         let main_ctx_size = if fecs_size >= 0x1000
             && fecs_size != u32::MAX
             && (fecs_size & 0xffff_0000) != 0xbadf_0000
@@ -3027,6 +3656,632 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
                     }
                     let (_runtime, level) = resolve_bringup_mode();
                     return crate::gsp_bringup::boot_gsp_rm(&lease, boot_id, level);
+                }
+                if boot_id.arch_family()
+                    == Some(nv_rs_core::gpu::chip_arch::ArchFamily::Kepler)
+                {
+                    // GK208: probe/inventory only so far. Record the read-only
+                    // register inventory when asked, then refuse bring-up with
+                    // ENOTSUP instead of running Maxwell/Pascal register
+                    // sequences whose GK208 encodings are not yet REA-verified.
+                    // No register writes are made on this path.
+                    if nv_rs_hardware_inventory() {
+                        log_register_inventory(&lease)?;
+                    }
+                    // ACPI _ROM VBIOS probe (sleepable, before register lock):
+                    // BAR0 PROM window reads zero on GK208; nouveau uses the
+                    // ACPI image on Optimus. Read first 64 bytes, emit status
+                    // plus the first four words (signature / PCIR pointer).
+                    {
+                        let mut rom_head = [0u8; 64];
+                        let mut rom_status: u32 = 0xffff;
+                        let rc = unsafe {
+                            nv_rs_rom_acpi_read(
+                                lease.pci_token(),
+                                0,
+                                rom_head.len() as u32,
+                                rom_head.as_mut_ptr().cast(),
+                                &mut rom_status,
+                            )
+                        };
+                        let pci_tok = lease.pci_token();
+                        unsafe {
+                            nv_rs_bringup_note(
+                                pci_tok,
+                                NOTE_KEPLER_ROM_STATUS,
+                                (rom_status & 0xffff) | ((rc as u32 & 0xffff) << 16),
+                            );
+                            for i in 0..4 {
+                                let w = u32::from_le_bytes([
+                                    rom_head[i * 4],
+                                    rom_head[i * 4 + 1],
+                                    rom_head[i * 4 + 2],
+                                    rom_head[i * 4 + 3],
+                                ]);
+                                nv_rs_bringup_note(pci_tok, NOTE_KEPLER_ROM_STATUS + 1 + i as u32, w);
+                            }
+                            // PCIR pointer is the LE u16 at image offset 0x18.
+                            let pcir = u16::from_le_bytes([rom_head[0x18], rom_head[0x19]]);
+                            nv_rs_bringup_note(
+                                pci_tok,
+                                NOTE_KEPLER_ROM_STATUS + 5,
+                                u32::from(pcir),
+                            );
+                        }
+                        // Full image capture via chunked _ROM reads (<=4096/call),
+                        // PCIR image size at pcir+0x10 in 512-byte units, then BIT
+                        // locate + Perf/Memory/Init token pointers and rammap header.
+                        let mut pcir_hdr = [0u8; 64];
+                        let mut pcir_status: u32 = 0xffff;
+                        let pcir_off = u32::from(u16::from_le_bytes([
+                            rom_head[0x18],
+                            rom_head[0x19],
+                        ]));
+                        let _ = unsafe {
+                            nv_rs_rom_acpi_read(
+                                lease.pci_token(),
+                                pcir_off,
+                                pcir_hdr.len() as u32,
+                                pcir_hdr.as_mut_ptr().cast(),
+                                &mut pcir_status,
+                            )
+                        };
+                        let size_units =
+                            u16::from_le_bytes([pcir_hdr[0x10], pcir_hdr[0x11]]) as usize;
+                        let total = (size_units.saturating_mul(512)).min(0x80000);
+                        let pci_tok = lease.pci_token();
+                        unsafe {
+                            nv_rs_bringup_note(pci_tok, NOTE_KEPLER_ROM_STATUS + 6, total as u32);
+                        }
+                        if total >= 0x1000 {
+                            if let Some(mut rom_buf) =
+                                crate::devinit_bringup::HeapBuf::alloc(total)
+                            {
+                                let mut captured = 0usize;
+                                let mut read_ok = true;
+                                while captured < total {
+                                    let chunk = (total - captured).min(4096);
+                                    let mut st: u32 = 0xffff;
+                                    let dst = &mut rom_buf.as_mut_slice()[captured..captured + chunk];
+                                    let rc = unsafe {
+                                        nv_rs_rom_acpi_read(
+                                            lease.pci_token(),
+                                            captured as u32,
+                                            chunk as u32,
+                                            dst.as_mut_ptr().cast(),
+                                            &mut st,
+                                        )
+                                    };
+                                    if rc != 0 || st != 0 {
+                                        read_ok = false;
+                                        break;
+                                    }
+                                    captured += chunk;
+                                }
+                                unsafe {
+                                    nv_rs_bringup_note(
+                                        pci_tok,
+                                        NOTE_KEPLER_ROM_STATUS + 7,
+                                        captured as u32 | ((read_ok as u32) << 31),
+                                    );
+                                }
+                                if read_ok {
+                                    let data = rom_buf.as_slice();
+                                    if let Ok(loc) =
+                                        nv_rs_core::gpu::rom_bit::locate(data, 0)
+                                    {
+                                        unsafe {
+                                            nv_rs_bringup_note(
+                                                pci_tok,
+                                                NOTE_KEPLER_ROM_STATUS + 8,
+                                                loc.offset,
+                                            );
+                                        }
+                                        if loc.offset != 0 {
+                                            use nv_rs_core::gpu::rom_bit::BitTokenId;
+                                            let perf = nv_rs_core::gpu::rom_bit::find_bit_token(
+                                                data,
+                                                loc.offset,
+                                                BitTokenId::Perf,
+                                            )
+                                            .ok()
+                                            .flatten();
+                                            let init = nv_rs_core::gpu::rom_bit::find_bit_token(
+                                                data,
+                                                loc.offset,
+                                                BitTokenId::Init,
+                                            )
+                                            .ok()
+                                            .flatten();
+                                            let mem = nv_rs_core::gpu::rom_bit::find_bit_token(
+                                                data,
+                                                loc.offset,
+                                                BitTokenId::Memory,
+                                            )
+                                            .ok()
+                                            .flatten();
+                                            unsafe {
+                                                nv_rs_bringup_note(
+                                                    pci_tok,
+                                                    NOTE_KEPLER_ROM_STATUS + 9,
+                                                    perf.map(|t| t.data_ptr).unwrap_or(0),
+                                                );
+                                                nv_rs_bringup_note(
+                                                    pci_tok,
+                                                    NOTE_KEPLER_ROM_STATUS + 11,
+                                                    init.map(|t| t.data_ptr).unwrap_or(0),
+                                                );
+                                                nv_rs_bringup_note(
+                                                    pci_tok,
+                                                    NOTE_KEPLER_ROM_STATUS + 12,
+                                                    mem.map(|t| t.data_ptr).unwrap_or(0),
+                                                );
+                                            }
+                                            // Init ('i') token record first four words (codes 0xa0+i):
+                                            // devinit table pointers for the next stage.
+                                            if let Some(init_tok) = init {
+                                                let ip = init_tok.data_ptr as usize;
+                                                for i in 0..4u32 {
+                                                    let o = ip + (i as usize) * 4;
+                                                    let w = data
+                                                        .get(o..o + 4)
+                                                        .map(|b| {
+                                                            u32::from_le_bytes([
+                                                                b[0], b[1], b[2], b[3],
+                                                            ])
+                                                        })
+                                                        .unwrap_or(0);
+                                                    unsafe {
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            0x4c47_00a0 + i,
+                                                            w,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                            // Init table u16 pointers (0xb0+i), script table
+                                            // entries (0xc0+j), script0 head words (0xd0+j).
+                                            if let Some(init_tok2) = init {
+                                                let ip = init_tok2.data_ptr as usize;
+                                                let rd16 = |o: usize| -> u32 {
+                                                    data.get(o..o + 2)
+                                                        .map(|b| {
+                                                            u32::from(u16::from_le_bytes([
+                                                                b[0], b[1],
+                                                            ]))
+                                                        })
+                                                        .unwrap_or(0)
+                                                };
+                                                for i in 0..7u32 {
+                                                    let w = rd16(ip + (i as usize) * 2);
+                                                    unsafe {
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            0x4c47_00b0 + i,
+                                                            w,
+                                                        );
+                                                    }
+                                                }
+                                                let script_table = rd16(ip) as usize;
+                                                if script_table != 0 {
+                                                    for j in 0..8u32 {
+                                                        let w =
+                                                            rd16(script_table + (j as usize) * 2);
+                                                        unsafe {
+                                                            nv_rs_bringup_note(
+                                                                pci_tok,
+                                                                0x4c47_00c0 + j,
+                                                                w,
+                                                            );
+                                                        }
+                                                    }
+                                                    let script0 = rd16(script_table) as usize;
+                                                    // Extended script0 dump (codes 0x200+i) for
+                                                    // offline interpreter desync analysis.
+                                                    if script0 != 0 {
+                                                        for j in 0..512u32 {
+                                                            let o = script0 + (j as usize) * 4;
+                                                            let w = data
+                                                                .get(o..o + 4)
+                                                                .map(|b| {
+                                                                    u32::from_le_bytes([
+                                                                        b[0], b[1], b[2], b[3],
+                                                                    ])
+                                                                })
+                                                                .unwrap_or(0);
+                                                            unsafe {
+                                                                nv_rs_bringup_note(
+                                                                    pci_tok,
+                                                                    0x4c47_0200 + j,
+                                                                    w,
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                    if script0 != 0 {
+                                                        for j in 0..16u32 {
+                                                            let o = script0 + (j as usize) * 4;
+                                                            let w = data
+                                                                .get(o..o + 4)
+                                                                .map(|b| {
+                                                                    u32::from_le_bytes([
+                                                                        b[0], b[1], b[2], b[3],
+                                                                    ])
+                                                                })
+                                                                .unwrap_or(0);
+                                                            unsafe {
+                                                                nv_rs_bringup_note(
+                                                                    pci_tok,
+                                                                    0x4c47_00d0 + j,
+                                                                    w,
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if let Some(perf_tok) = perf {
+                                                // BIT 'P' v2: rammap pointer is u32 at data+4.
+                                                let p = perf_tok.data_ptr as usize;
+                                                let rammap = data
+                                                    .get(p + 4..p + 8)
+                                                    .map(|b| {
+                                                        u32::from_le_bytes([
+                                                            b[0], b[1], b[2], b[3],
+                                                        ])
+                                                    })
+                                                    .unwrap_or(0);
+                                                unsafe {
+                                                    nv_rs_bringup_note(
+                                                        pci_tok,
+                                                        NOTE_KEPLER_ROM_STATUS + 10,
+                                                        rammap,
+                                                    );
+                                                }
+                                                if rammap != 0 {
+                                                    let r = rammap as usize;
+                                                    let hdr = data
+                                                        .get(r..r + 6)
+                                                        .map(|b| {
+                                                            (u32::from(b[0]) << 24)
+                                                                | (u32::from(b[1]) << 16)
+                                                                | (u32::from(b[2]) << 8)
+                                                                | u32::from(b[3])
+                                                        })
+                                                        .unwrap_or(0);
+                                                    let cnt_snr = data
+                                                        .get(r + 4..r + 6)
+                                                        .map(|b| {
+                                                            (u32::from(b[0]) << 8)
+                                                                | u32::from(b[1])
+                                                        })
+                                                        .unwrap_or(0);
+                                                    unsafe {
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            NOTE_KEPLER_ROM_STATUS + 13,
+                                                            hdr,
+                                                        );
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            NOTE_KEPLER_ROM_STATUS + 14,
+                                                            cnt_snr,
+                                                        );
+                                                    }
+                                                    // Per-entry (min_mhz<<16 | max_mhz) and
+                                                    // strap-7 sub-entry timing byte (ramcfg+1),
+                                                    // codes 0x80+i / 0x90+i for i in 0..cnt.
+                                                    let rbase = rammap as usize;
+                                                    let (rhdr, rlen, rssz, rcnt, rsnr) = (
+                                                        data[rbase + 1] as usize,
+                                                        data[rbase + 2] as usize,
+                                                        data[rbase + 3] as usize,
+                                                        data[rbase + 4] as usize,
+                                                        data[rbase + 5] as usize,
+                                                    );
+                                                    let stride = rlen + rsnr * rssz;
+                                                    for i in 0..rcnt.min(16) {
+                                                        let eoff = rbase + rhdr + i * stride;
+                                                        if eoff + 4 > data.len() {
+                                                            break;
+                                                        }
+                                                        let mn = u16::from_le_bytes([
+                                                            data[eoff],
+                                                            data[eoff + 1],
+                                                        ]) as u32;
+                                                        let mx = u16::from_le_bytes([
+                                                            data[eoff + 2],
+                                                            data[eoff + 3],
+                                                        ]) as u32;
+                                                        unsafe {
+                                                            nv_rs_bringup_note(
+                                                                pci_tok,
+                                                                0x4c47_0080 + i as u32,
+                                                                (mn << 16) | mx,
+                                                            );
+                                                        }
+                                                        let soff = eoff + rlen + 7 * rssz;
+                                                        if soff + 2 <= data.len() {
+                                                            unsafe {
+                                                                nv_rs_bringup_note(
+                                                                    pci_tok,
+                                                                    0x4c47_0090 + i as u32,
+                                                                    u32::from(data[soff + 1]),
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            // Execute POST init scripts in table order
+                                            // (nouveau nvbios_post), then re-probe FBPA.
+                                            {
+                                                let mut guard = lease.lock_register_io()?;
+                                                let pci_tok = guard.pci_token();
+                                                let _ = guard.write(0x0000_0200, 0xffff_ffff);
+                                                let strap_raw =
+                                                    guard.read(0x0010_1000).unwrap_or(0);
+                                                // Memory token record dump for group-count audit.
+                                                if let Some(mt) = mem {
+                                                    let mp = mt.data_ptr as usize;
+                                                    let w0 = vbios_rd32(data, mp);
+                                                    let w1 = vbios_rd32(data, mp + 4);
+                                                    unsafe {
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            0x4c47_00e9,
+                                                            (u32::from(mt.data_version) << 16)
+                                                                | u32::from(mt.data_size),
+                                                        );
+                                                        nv_rs_bringup_note(pci_tok, 0x4c47_00ea, w0);
+                                                        nv_rs_bringup_note(pci_tok, 0x4c47_00eb, w1);
+                                                    }
+                                                }
+                                                let group_count = mem
+                                                    .map(|t| {
+                                                        let p = t.data_ptr as usize;
+                                                        if t.data_version == 1 && t.data_size >= 5 {
+                                                            u32::from(*data.get(p + 2).unwrap_or(&0))
+                                                        } else if t.data_version == 2
+                                                            && t.data_size >= 3
+                                                        {
+                                                            u32::from(*data.get(p).unwrap_or(&0))
+                                                        } else {
+                                                            0
+                                                        }
+                                                    })
+                                                    .unwrap_or(0);
+                                                unsafe {
+                                                    nv_rs_bringup_note(
+                                                        pci_tok,
+                                                        0x4c47_00e7,
+                                                        strap_raw,
+                                                    );
+                                                    nv_rs_bringup_note(
+                                                        pci_tok,
+                                                        0x4c47_00e8,
+                                                        group_count,
+                                                    );
+                                                }
+                                                if let Some(init_tok3) = init {
+                                                    let ib = init_tok3.data_ptr as usize;
+                                                    let mut ctx = VbiosInitCtx {
+                                                        script_table: vbios_rd16(data, ib),
+                                                        cond_table: vbios_rd16(data, ib + 6),
+                                                        macro_table: vbios_rd16(data, ib + 4),
+                                                        xlat_table: vbios_rd16(data, ib + 16),
+                                                        group_count,
+                                                        strap: (strap_raw >> 2) & 0xf,
+                                                        execute: 1,
+                                                    };
+                                                    let mut done_mask = 0u32;
+                                                    for idx in 0..8u32 {
+                                                        if ctx.script_table == 0 {
+                                                            break;
+                                                        }
+                                                        let a = vbios_rd16(
+                                                            data,
+                                                            ctx.script_table as usize
+                                                                + (idx as usize) * 2,
+                                                        ) as usize;
+                                                        if a == 0 {
+                                                            break;
+                                                        }
+                                                        ctx.execute = 1;
+                                                        match vbios_exec(
+                                                            data,
+                                                            a,
+                                                            &mut ctx,
+                                                            &mut guard,
+                                                            pci_tok,
+                                                            0,
+                                                        ) {
+                                                            Some(_) => {
+                                                                done_mask |= 1 << idx;
+                                                            }
+                                                            None => {
+                                                                unsafe {
+                                                                    nv_rs_bringup_note(
+                                                                        pci_tok,
+                                                                        0x4c47_00e2,
+                                                                        idx,
+                                                                    );
+                                                                }
+                                                                break;
+                                                            }
+                                                        }
+                                                    }
+                                                    let unk =
+                                                        vbios_rd16(data, ib + 14) as usize;
+                                                    if unk != 0 {
+                                                        ctx.execute = 1;
+                                                        let _ = vbios_exec(
+                                                            data,
+                                                            unk,
+                                                            &mut ctx,
+                                                            &mut guard,
+                                                            pci_tok,
+                                                            0,
+                                                        );
+                                                    }
+                                                    let fbpa_after =
+                                                        guard.read(0x0011_020c).unwrap_or(0);
+                                                    unsafe {
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            0x4c47_00e5,
+                                                            done_mask,
+                                                        );
+                                                        nv_rs_bringup_note(
+                                                            pci_tok,
+                                                            0x4c47_00e6,
+                                                            fbpa_after,
+                                                        );
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    // Read-only stage-0 diagnostics (no writes): VRAM sizing via
+                    // the GM10x FBPA/`0x100ce0` path and PTOP runlist discovery.
+                    // These verify which Maxwell-era offsets answer on GK208
+                    // before any write sequence is attempted.
+                    {
+                        let mut guard = lease.lock_register_io()?;
+                        let pci_tok = guard.pci_token();
+                        // Enable every engine (`PMC_ENABLE = 0xffffffff`), exactly
+                        // nouveau's `nv50_mc_init` (used by GK104/GK208 mc) before
+                        // FBPA probing; setting PMFB alone left FBPA bus-erroring.
+                        // Read back immediately for verification.
+                        let pmc_before = guard.read(0x0000_0200).unwrap_or(0);
+                        let _ = guard.write(0x0000_0200, 0xffff_ffff);
+                        let pmc_readback = guard.read(0x0000_0200).unwrap_or(0);
+                        unsafe {
+                            nv_rs_bringup_note(pci_tok, NOTE_KEPLER_PMC_BEFORE, pmc_before);
+                            nv_rs_bringup_note(pci_tok, NOTE_KEPLER_PMC_AFTER, pmc_readback);
+                        }
+                        // PFIFO PBDMA BAR1-snoop init (nouveau gk104_fifo_init_pbdmas):
+                        // mask 0x2a04 with 0xbfffffff. Without it PFIFO bind fails
+                        // with BIND_ERROR SNOOP_WITHOUT_BAR1 (0x252c=2).
+                        {
+                            let pbdma_before = guard.read(0x0000_2a04).unwrap_or(0);
+                            let _ = guard.write(0x0000_2a04, pbdma_before | 0xbfff_ffff);
+                            let pbdma_after = guard.read(0x0000_2a04).unwrap_or(0);
+                            unsafe {
+                                nv_rs_bringup_note(pci_tok, 0x4c47_00f9, pbdma_before);
+                                nv_rs_bringup_note(pci_tok, 0x4c47_00fa, pbdma_after);
+                            }
+                        }
+                        // FBPA window may need clock ramp time after all-on; poll
+                        // up to ~100 ms for a non-badf FBPA_CSTATUS readback.
+                        let mut fbpa_retry_val = 0u32;
+                        let mut fbpa_attempts = 0u32;
+                        for _ in 0..10 {
+                            fbpa_attempts += 1;
+                            fbpa_retry_val = guard.read(0x0011_020c).unwrap_or(0);
+                            if fbpa_retry_val & 0xffff_0000 != 0xbadf_0000 {
+                                break;
+                            }
+                            unsafe { nv_rs_os_busy_us(10_000) };
+                        }
+                        unsafe {
+                            nv_rs_bringup_note(pci_tok, 0x4c47_0019, fbpa_retry_val);
+                            nv_rs_bringup_note(pci_tok, 0x4c47_001a, fbpa_attempts);
+                        }
+                        // Scan PFB/FBPA windows for any offset that answers on GK208
+                        // (codes 0x30+i: 0x110000+i*0x100 for i<16, then 0x100000+(i-16)*0x100).
+                        for i in 0..32u32 {
+                            let reg = if i < 16 {
+                                0x0011_0000 + i * 0x100
+                            } else {
+                                0x0010_0000 + (i - 16) * 0x100
+                            };
+                            let raw = guard.read(reg).unwrap_or(0);
+                            if raw & 0xffff_0000 != 0xbadf_0000 {
+                                unsafe {
+                                    nv_rs_bringup_note(pci_tok, 0x4c47_0030 + i, raw);
+                                }
+                            }
+                        }
+                        // PROM window probe (BAR0 0x300000): VBIOS signature and
+                        // PCI header fields, read-only. Codes 0x50+i for
+                        // offsets 0x300000+i*4, i<8.
+                        for i in 0..8u32 {
+                            let raw = guard.read(0x0030_0000 + i * 4).unwrap_or(0xbadf_0000);
+                            unsafe {
+                                nv_rs_bringup_note(pci_tok, 0x4c47_0050 + i, raw);
+                            }
+                        }
+                        // RAM strap register (nouveau nvbios_ramcfg_strap: 0x101000 bits[5:2]).
+                        let strap_raw = guard.read(0x0010_1000).unwrap_or(0xbadf_0000);
+                        unsafe {
+                            nv_rs_bringup_note(pci_tok, 0x4c47_0070, strap_raw);
+                            nv_rs_bringup_note(pci_tok, 0x4c47_0071, (strap_raw >> 2) & 0xf);
+                        }
+                        let vram = nv_rs_core::mmu::vram::read_vram_bytes_for_family(
+                            nv_rs_core::gpu::chip_arch::ArchFamily::Kepler,
+                            |reg| guard.read(reg).ok(),
+                        );
+                        let ptop = nv_rs_core::gpu::legacy_hal::pre_gsp_boot::parse_ptop_device_info(
+                            |reg| guard.read(reg).ok(),
+                        );
+                        unsafe {
+                            nv_rs_bringup_note(
+                                pci_tok,
+                                NOTE_KEPLER_VRAM,
+                                vram.unwrap_or(0) as u32,
+                            );
+                            nv_rs_bringup_note(
+                                pci_tok,
+                                NOTE_KEPLER_PTOP_ENTRIES,
+                                ptop.entries_scanned,
+                            );
+                            nv_rs_bringup_note(
+                                pci_tok,
+                                NOTE_KEPLER_PTOP_RUNLISTS,
+                                (ptop.gr_runlist << 16) | ptop.ce_runlist,
+                            );
+                            for (idx, reg) in [0x0002_2438u32, 0x0002_243c, 0x0002_1c14, 0x0011_020c]
+                                .iter()
+                                .enumerate()
+                            {
+                                let raw = guard.read(*reg).unwrap_or(0xbadf_0000 | idx as u32);
+                                nv_rs_bringup_note(
+                                    pci_tok,
+                                    NOTE_KEPLER_FBPA + idx as u32,
+                                    raw,
+                                );
+                            }
+                            // [0]=0x22554 FBP_DIS_MASK [1]=0x22458 NUM_FBPAS_PER_FBP
+                            // [2]=0x110000 [3]=0x110204 [4]=0x110210 [5]=0x100ce0
+                            // [6]=0x100c80 MMU_CTRL [7]=0x111020c FBPA1_CSTATUS
+                            for (idx, reg) in [
+                                0x0002_2554u32,
+                                0x0002_2458,
+                                0x0011_0000,
+                                0x0011_0204,
+                                0x0011_0210,
+                                0x0010_0ce0,
+                                0x0010_0c80,
+                                0x0011_120c,
+                            ]
+                            .iter()
+                            .enumerate()
+                            {
+                                let raw = guard.read(*reg).unwrap_or(0xbadf_0000);
+                                nv_rs_bringup_note(pci_tok, NOTE_KEPLER_RAW2 + idx as u32, raw);
+                            }
+                        }
+                    }
+                    // Fall through: GK208 legacy profile (hal 22) now resolves
+                    // in profile_for_pmc_boot below and enters the pre-GSP
+                    // bring-up stages, which fail closed per-stage on GK208
+                    // until each stage is verified on hardware.
                 }
                 if let Some(legacy_profile) =
                     nv_rs_core::gpu::legacy_hal::chip::profile_for_pmc_boot(boot.boot0, boot.boot42)

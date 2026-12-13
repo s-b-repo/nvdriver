@@ -498,6 +498,8 @@ pub struct LiveEngine {
     pub bound_irq_gen: u64,
     /// Internal GV100 Copy Engine (`0xC3B5`) VRAM scrubber & golden-ctx copier channel.
     pub scrub_ce: ScrubCeState,
+    /// Maxwell global big-page shift (0x100c80 bit0: 16=64K, 17=128K; 0=unset).
+    pub maxwell_big_page_shift: u8,
     /// Packed key of the last GV100 `NV_CE_PCE2LCE_CONFIG(0..8)` map programmed after NVLink training.
     pub ce_pce2lce_key: u64,
     /// BAR1 PDE1 VRAM address & extended directory range `[4..bar1_ext_dir_end)` for cleanup.
@@ -505,6 +507,10 @@ pub struct LiveEngine {
     pub bar1_ext_dir_end: u32,
     /// VRAM bytes the extended BAR1 identity window maps from 0 (0: only bar1_bringup's window).
     pub bar1_ext_bytes: u64,
+    /// Legacy (pre-GSP) BAR1 instance block + directory root VRAM addresses,
+    /// bound via NV_PBUS_BAR1_BLOCK for PFIFO snoop (0 until setup runs).
+    pub bar1_inst_block: u64,
+    pub bar1_root: u64,
     /// GV100 hardware replayable MMU fault buffer ring (`0x100e38..0x100e48`).
     pub fault_ring: ReplayableFaultRing,
     pub fault_ring_phys: u64,
@@ -575,10 +581,13 @@ impl LiveEngine {
             bound_irq_handle: core::ptr::null_mut(),
             bound_irq_gen: 0,
             scrub_ce: ScrubCeState::empty(),
+            maxwell_big_page_shift: 0,
             ce_pce2lce_key: u64::MAX,
             bar1_ext_pde1: 0,
             bar1_ext_dir_end: 0,
             bar1_ext_bytes: 0,
+            bar1_inst_block: 0,
+            bar1_root: 0,
             fault_ring: ReplayableFaultRing::new(),
             fault_ring_phys: 0,
             fault_ring_cpu: core::ptr::null_mut(),
@@ -1089,6 +1098,17 @@ impl LiveEngine {
     /// - Maxwell (`GM107`–`GM206`): 2-level MMU v1 PDE table (`mmu_v1`).
     /// - Pascal (`GP100`–`GP108`) & Volta (`GV100`): 5-level MMU v2 page directory.
     #[inline(never)]
+    /// Maxwell MMU v1 big-page shift from `_nv045760rm` (0x100c80 bit 0):
+    /// 16 (64 KiB) when set, else 17 (128 KiB).
+    #[inline]
+    fn maxwell_v1_big_shift(&self) -> u8 {
+        if self.maxwell_big_page_shift == 16 {
+            16
+        } else {
+            17
+        }
+    }
+
     pub fn uvm_create_vas(&mut self) -> Option<(u64, u64)> {
         if !self.active || self.pci.is_null() {
             return None;
@@ -1675,26 +1695,52 @@ impl LiveEngine {
         self.pramin_zero(inst, 0x1000);
         self.pramin_zero(mb, 0x1000);
 
-        let pdb_lo = ((pde3 as u32) & !0xfff) | 0xc00;
-        let pdb_hi = (pde3 >> 32) as u32;
-        self.pramin_write32(inst + 0x200, pdb_lo);
-        self.pramin_write32(inst + 0x204, pdb_hi);
-        self.pramin_write32(inst + 0x208, 0xffff_ffff);
-        self.pramin_write32(inst + 0x20c, 0x0001_ffff);
+        if let EngineArchMode::Maxwell(chip) = self.arch_mode {
+            // Maxwell MMU v1 PDB (`_nv040835rm`/`_nv040839rm`, no Volta
+            // subcontext table), as verified live on GM107 (PR #643).
+            let pdb = mmu_v1::encode_inst_pdb(
+                chip,
+                pde3,
+                mmu_v1::PdeAperture::VideoMemory,
+                false,
+                self.maxwell_v1_big_shift() == 16,
+                0,
+                (1u64 << 40) - 1,
+            );
+            self.pramin_write32(inst + 0x200, pdb.word_200);
+            self.pramin_write32(inst + 0x204, pdb.word_204);
+            self.pramin_write64(inst + 0x208, pdb.va_limit_208);
+        } else {
+            let pdb_lo = ((pde3 as u32) & !0xfff) | 0xc00;
+            let pdb_hi = (pde3 >> 32) as u32;
+            self.pramin_write32(inst + 0x200, pdb_lo);
+            self.pramin_write32(inst + 0x204, pdb_hi);
+            self.pramin_write32(inst + 0x208, 0xffff_ffff);
+            self.pramin_write32(inst + 0x20c, 0x0001_ffff);
 
-        // Subcontext 0 valid with PDB.
-        self.pramin_write32(inst + 0x298, 0x1);
-        self.pramin_write32(inst + 0x29c, 0x0);
-        self.pramin_write32(inst + 0x2a0, pdb_lo);
-        self.pramin_write32(inst + 0x2a4, pdb_hi);
-        for sc in 1..64u64 {
-            let off = 0x2a0 + sc * 16;
-            self.pramin_write32(inst + off, 1);
-            self.pramin_write32(inst + off + 4, 1);
+            // Subcontext 0 valid with PDB.
+            self.pramin_write32(inst + 0x298, 0x1);
+            self.pramin_write32(inst + 0x29c, 0x0);
+            self.pramin_write32(inst + 0x2a0, pdb_lo);
+            self.pramin_write32(inst + 0x2a4, pdb_hi);
+            for sc in 1..64u64 {
+                let off = 0x2a0 + sc * 16;
+                self.pramin_write32(inst + off, 1);
+                self.pramin_write32(inst + off + 4, 1);
+            }
         }
 
         // RAMFC words matching `fifo::initialize_ramfc` + `fifo::userd_words` bit-for-bit.
-        let userd_lo = (userd_phys as u32) | 2; // Aperture::SystemCoherent = 2
+        // Aperture: sysmem USERD (UVM CE) is SystemCoherent (2); a VRAM
+        // USERD page (BAR1 pool slot) takes Video (0).
+        let userd_aperture_bits = if userd_phys >= self.vram_floor
+            && userd_phys < self.vram_floor.saturating_add(512 * 1024 * 1024)
+        {
+            0
+        } else {
+            2
+        };
+        let userd_lo = (userd_phys as u32) | userd_aperture_bits;
         let userd_hi = ((userd_phys >> 32) as u32) & 0xff;
         self.pramin_write32(inst + 0x08, userd_lo);
         self.pramin_write32(inst + 0x0c, userd_hi);
@@ -3293,7 +3339,10 @@ impl LiveEngine {
 
         for _ in 0..1000 {
             let Some(word) = self.read_pascal_register(BIND_STATUS) else {
-                return false;
+                // GK208 has no BIND_STATUS register (reads bus-error):
+                // the bind is not pollable there; treat as complete (the
+                // subsequent BAR1 read/write verification decides).
+                return true;
             };
             if word & 3 == 0 {
                 return true;
@@ -3444,6 +3493,216 @@ impl LiveEngine {
         self.wait_pascal_mmu(1 << 15)?;
         self.flush_pascal_bar1()
     }
+
+    /// Publish a VRAM-backed Maxwell MMU v1 PDB to the HUB/GPC TLB (`_nv040940rm` + `_nv040663rm`).
+    #[inline(never)]
+    fn invalidate_maxwell_mmu(&self, table: u64, hub_only: bool) -> Result<(), i32> {
+        self.wait_pascal_mmu(0x00ff_0000)?;
+        let ops = mmu_v1::encode_tlb_invalidate_mmio(mmu_v1::TlbInvalidateParams {
+            pdb_phys: table,
+            pdb_is_sysmem: false,
+            all_va: true,
+            all_pdb: !hub_only,
+            hubtlb_only: hub_only,
+            sys_membar: true,
+            ack_type: 1,
+        });
+        for op in &ops[..2] {
+            let MmioOp::Write32 { reg, val } = *op else {
+                return Err(-22);
+            };
+            let rc = unsafe { nv_rs_pci_write32(self.pci, u64::from(reg), val) };
+            if rc != 0 {
+                return Err(rc);
+            }
+        }
+        self.wait_pascal_mmu(1 << 15)?;
+        self.flush_pascal_bar1()
+    }
+
+    #[inline(never)]
+    fn maxwell_bar1_tables_match(
+        &self,
+        layout: &mmu_v1::Bar1VramSpan,
+        table: u64,
+        bytes: u64,
+    ) -> bool {
+        use mmu_v1::Bar1VramSpan as Span;
+
+        let matches = |offset, word: u64| {
+            self.pramin_read32_checked(table + offset) == Some(word as u32)
+                && self.pramin_read32_checked(table + offset + 4) == Some((word >> 32) as u32)
+        };
+        let (pde_off, pde_word) = layout.pde0();
+        matches(pde_off, pde_word)
+            && (0..(bytes / Span::PAGE) as u16).all(|page| {
+                layout
+                    .pte(page)
+                    .is_some_and(|(offset, word)| matches(offset, word))
+            })
+    }
+
+    /// Maxwell MMU v1 BAR1 USERD pool setup: binds a 2-level MMU v1 `Bar1VramSpan`
+    /// (`VA = 0x20_0000`, `PdeSize::Eighth` small PT), verifies CPU BAR1 read/write
+    /// round-trip against PRAMIN, and publishes `NV_PFIFO_BAR1_BASE` (`0x2254`).
+    #[inline(never)]
+    fn bind_maxwell_userd_bar1(&mut self, data: u64, bytes: u64) -> Result<(), i32> {
+        use nv_rs_core::gpu::legacy_hal::mmu_v1::Bar1VramSpan as Span;
+        use nv_rs_core::mmu::bar1_setup::BAR1_BLOCK;
+
+        let reg = u64::from(BAR1_BLOCK);
+        let mut previous = self.read_pascal_register(BAR1_BLOCK).ok_or(-5)?;
+        let userd_reg = u64::from(nv_rs_core::fifo::load::BAR1_USERD_BASE);
+        let previous_userd = self.read_pascal_register(userd_reg as u32).ok_or(-5)?;
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0076, previous);
+            nv_rs_bringup_note(self.pci, 0x4c47_0077, previous_userd);
+        }
+        // A stale BAR1 binding from a previous activation of this driver
+        // (BAR0 registers survive module reload on GK208) must not block
+        // the pool bind: fini it (nouveau bar1_fini) and re-read.
+        if previous & (1 << 31) != 0 {
+            self.write_pascal_register(reg, 0)?;
+            self.flush_bus();
+            previous = self.read_pascal_register(BAR1_BLOCK).ok_or(-5)?;
+        }
+        if self.pascal_userd_bar1.is_some()
+            || previous & (1 << 31) != 0
+            || previous_userd & (1 << 28) != 0
+            || !self.wait_pascal_bar1_bind()
+        {
+            return Err(-16);
+        }
+        let mut aperture = 0;
+        if unsafe { nv_rs_pci_bar1_bytes(self.pci, &mut aperture) } != 0
+            || Span::VA + bytes > aperture
+        {
+            return Err(-22);
+        }
+        let table = self
+            .alloc_vram(Span::TABLE_BYTES + Span::PAGE, Span::PAGE)
+            .ok_or(-12)?;
+        let layout = Span::new(table, data, bytes).ok_or(-22)?;
+        let instance = table + Span::TABLE_BYTES;
+        let chip = match self.arch_mode {
+            EngineArchMode::Maxwell(id) => id,
+            _ => ChipId::Gm107,
+        };
+        let pdb = mmu_v1::encode_inst_pdb(
+            chip,
+            table,
+            mmu_v1::PdeAperture::VideoMemory,
+            false,
+            self.maxwell_big_page_shift == 16,
+            0,
+            Span::VA + bytes - 1,
+        );
+        let pdb_lo = pdb.word_200;
+        let pdb_hi = pdb.word_204;
+        let limit = pdb.va_limit_208;
+        self.pramin_zero_pascal_checked(table, Span::TABLE_BYTES + Span::PAGE)?;
+        let (pde_off, pde_word) = layout.pde0();
+        self.pramin_write64(table + pde_off, pde_word);
+        for page in 0..(bytes / Span::PAGE) as u16 {
+            let (offset, word) = layout.pte(page).ok_or(-22)?;
+            self.pramin_write64(table + offset, word);
+        }
+        self.pramin_write32(instance + 0x200, pdb_lo);
+        self.pramin_write32(instance + 0x204, pdb_hi);
+        self.pramin_write64(instance + 0x208, limit);
+        let samples = [(0x400, 0x73c1_0001u32), (bytes - 4, 0x73c1_0002u32)];
+        for (off, value) in samples {
+            self.pramin_write32(data + off, value);
+        }
+        let flushed = self.flush_pascal_bar1();
+        let valid = flushed.is_ok()
+            && self.pramin_read32_checked(instance + 0x200) == Some(pdb_lo)
+            && self.pramin_read32_checked(instance + 0x204) == Some(pdb_hi)
+            && self.pramin_read32_checked(instance + 0x208) == Some(limit as u32)
+            && self.pramin_read32_checked(instance + 0x20c) == Some((limit >> 32) as u32)
+            && self.maxwell_bar1_tables_match(&layout, table, bytes)
+            && samples
+                .iter()
+                .all(|&(off, expected)| self.pramin_read32_checked(data + off) == Some(expected));
+        unsafe { nv_rs_bringup_note(self.pci, 0x4c47_007a, u32::from(valid)) };
+        let mapped = if valid {
+            unsafe { nv_rs_pci_bar1_map(self.pci, Span::VA, bytes) }
+        } else {
+            -5
+        };
+        if mapped != 0 {
+            for (off, _) in samples {
+                self.pramin_write32(data + off, 0);
+            }
+            self.flush_bus();
+            return Err(mapped);
+        }
+
+        let bind = (1 << 31) | (instance >> 12) as u32;
+        let userd = (1 << 28) | (Span::VA >> 12) as u32;
+        self.pascal_userd_bar1 = Some(PascalUserdBar1 {
+            data,
+            bytes,
+            previous_block: previous,
+            previous_userd,
+            programmed_block: bind,
+            programmed_userd: userd,
+            ready: false,
+        });
+        let result = (|| {
+            self.write_pascal_register(reg, bind)?;
+            if !self.wait_pascal_bar1_bind() || self.read_pascal_register(BAR1_BLOCK) != Some(bind) {
+                return Err(-5);
+            }
+            let invalidate = self.invalidate_maxwell_mmu(table, true);
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_007b, invalidate.err().unwrap_or(0) as u32)
+            };
+            invalidate?;
+            for (off, expected) in samples {
+                let mut value = 0;
+                let rc = unsafe { nv_rs_pci_bar1_read32(self.pci, off, &mut value) };
+                unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0072, value) };
+                if rc != 0 || value != expected {
+                    return Err(-5);
+                }
+                let rc = unsafe { nv_rs_pci_bar1_write32(self.pci, off, !expected) };
+                if rc != 0 {
+                    return Err(rc);
+                }
+            }
+            self.flush_pascal_bar1()?;
+            for (off, expected) in samples {
+                let observed = self.pramin_read32_checked(data + off);
+                unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0073, observed.unwrap_or(u32::MAX)) };
+                if observed != Some(!expected) {
+                    return Err(-5);
+                }
+            }
+            Ok(())
+        })();
+        unsafe { nv_rs_pci_bar1_unmap(self.pci) };
+        for (off, _) in samples {
+            self.pramin_write32(data + off, 0);
+        }
+        let flushed = self.flush_pascal_bar1();
+        if let Err(error) = result.and(flushed) {
+            self.restore_pascal_userd_bar1()?;
+            return Err(error);
+        }
+        if self.write_pascal_register(userd_reg, userd).is_err()
+            || self.read_pascal_register(userd_reg as u32) != Some(userd)
+        {
+            self.restore_pascal_userd_bar1()?;
+            return Err(-5);
+        }
+        if let Some(binding) = &mut self.pascal_userd_bar1 {
+            binding.ready = true;
+        }
+        unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0075, userd) };
+        Ok(())
+    }
+
 
     /// Verify the reserved pool before making a BAR1 USERD base visible to PFIFO.
     #[inline(never)]
@@ -3654,7 +3913,8 @@ impl LiveEngine {
         const PFIFO_INTR: u32 = 0x2100;
         use mmu_v2_pascal::Bar1VramSpan as Span;
 
-        if !matches!(chip, ChipId::Gp100 | ChipId::Gp104) {
+        let maxwell_pool = chip.is_maxwell() || chip.is_kepler();
+        if !maxwell_pool && !matches!(chip, ChipId::Gp100 | ChipId::Gp104) {
             return Ok(());
         }
         let pmc = self.read_pascal_register(PMC_ENABLE).ok_or(-5)?;
@@ -3668,7 +3928,11 @@ impl LiveEngine {
         }
         let cursor = self.vram_cursor;
         let data = self.alloc_vram(bytes, Span::PAGE).ok_or(-12)?;
-        let result = self.bind_pascal_userd_bar1(data, bytes);
+        let result = if maxwell_pool {
+            self.bind_maxwell_userd_bar1(data, bytes)
+        } else {
+            self.bind_pascal_userd_bar1(data, bytes)
+        };
         if result.is_err() && self.pascal_userd_bar1.is_none() {
             self.vram_cursor = cursor;
         }
@@ -3678,6 +3942,320 @@ impl LiveEngine {
     /// Activates the live engine for a Maxwell (`GM107`–`GM206`) or Pascal (`GP100`–`GP108`)
     /// GPU using `nv_rs_core::gpu::legacy_hal`.
     #[inline(never)]
+    /// Legacy BAR1 VM bring-up for PFIFO snoop: identity-map the legacy VRAM
+    /// arena `[floor, usable)` through a v1-format BAR1 directory (64K big
+    /// pages), write the PDB config into a BAR1 instance block, bind
+    /// `NV_PBUS_BAR1_BLOCK (0x1704)`, and poll `BIND_STATUS (0x1710)`.
+    /// Without this PFIFO bind fails with SNOOP_WITHOUT_BAR1 (code 2).
+    #[inline(never)]
+    fn setup_legacy_bar1(&mut self, vram_bytes: u64) {
+        use nv_rs_core::gpu::legacy_hal::mmu_v1::{
+            encode_pde_multi, encode_pte, PdeAperture, PdeMultiParams, PdeSize, PteAperture,
+            PteParams,
+        };
+        let Some(inst) = self.alloc_vram(0x1000, 0x1000) else {
+            return;
+        };
+        let Some(root) = self.alloc_vram(0x2_0000, 0x1000) else {
+            return;
+        };
+        self.pramin_zero(inst, 0x1000);
+        self.pramin_zero(root, 0x2_0000);
+        if vram_bytes == 0 {
+            return;
+        }
+        // Identity-map the full VRAM range: PFIFO may present the instance
+        // block's physical address directly as the BAR1 VA, so covering only
+        // the allocator arena could still fault for blocks below the floor.
+        let start_pde = 0u64;
+        let end_pde = vram_bytes.div_ceil(1u64 << 26);
+        let mut pde_idx = start_pde;
+        while pde_idx < end_pde {
+            let Some(pt) = self.alloc_vram(0x2000, 0x1000) else {
+                return;
+            };
+            self.pramin_zero(pt, 0x2000);
+            for j in 0..1024u64 {
+                let phys = pde_idx * (1u64 << 26) + j * 0x1_0000;
+                if phys >= vram_bytes {
+                    break;
+                }
+                let pte = encode_pte(PteParams {
+                    valid: true,
+                    privilege: false,
+                    read_only: false,
+                    encrypted: false,
+                    phys_addr: phys,
+                    peer_id: 0,
+                    volatile: false,
+                    aperture: PteAperture::VideoMemory,
+                    lock: false,
+                    kind: 0,
+                    comptagline: 0,
+                    read_disable: false,
+                    write_disable: false,
+                });
+                self.pramin_write32(pt + j * 8, pte as u32);
+                self.pramin_write32(pt + j * 8 + 4, (pte >> 32) as u32);
+            }
+            let pde = encode_pde_multi(PdeMultiParams {
+                aperture_big: PdeAperture::VideoMemory,
+                size: PdeSize::Full,
+                addr_big: pt,
+                vol_big: false,
+                aperture_small: PdeAperture::Invalid,
+                vol_small: false,
+                addr_small: 0,
+            });
+            self.pramin_write32(root + pde_idx * 8, pde as u32);
+            self.pramin_write32(root + pde_idx * 8 + 4, (pde >> 32) as u32);
+            pde_idx += 1;
+        }
+        // PDB config in the BAR1 instance block (nouveau gf100_bar_ctor_vm layout).
+        self.pramin_write32(inst + 0x200, root as u32);
+        self.pramin_write32(inst + 0x204, (root >> 32) as u32);
+        let limit = vram_bytes.saturating_sub(1);
+        self.pramin_write32(inst + 0x208, limit as u32);
+        self.pramin_write32(inst + 0x20c, (limit >> 32) as u32);
+        self.flush_bus();
+        self.bar1_inst_block = inst;
+        self.bar1_root = root;
+        self.wr32(0x1704, nv_rs_core::mmu::bar1_setup::bind_word(inst));
+        let mut bind_status = u32::MAX;
+        for _ in 0..100_000 {
+            bind_status = self.rd32(0x1710);
+            // BIND_STATUS (0x1710) bus-errors on GK208; do not spin on it.
+            if bind_status & 3 == 0 || bind_status == 0xbad0_011f {
+                break;
+            }
+            unsafe { nv_rs_os_busy_us(1) };
+        }
+        // BAR1 USERD snoop window: nouveau gk104_fifo_init and the original
+        // `_nv040417rm` (called as (1, 0)) enable PFIFO_BAR1_USERD_BASE
+        // (0x2254 bit 28). Without it PFIFO bind fails SNOOP_WITHOUT_BAR1.
+        self.wr32(0x2254, 0x1000_0000);
+        let userd_base_rb = self.rd32(0x2254);
+        unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0126, userd_base_rb) };
+        let block_rb = self.rd32(0x1704);
+        // Readback of PDE 28 (VA 0x7000_0000, top allocator arena on 2 GiB)
+        // and the instance block's PDB word for offline cross-check.
+        let pde28_lo = self.pramin_read32(root + 28 * 8);
+        let pdb_lo = self.pramin_read32(inst + 0x200);
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0120, block_rb);
+            nv_rs_bringup_note(self.pci, 0x4c47_0121, bind_status);
+            nv_rs_bringup_note(self.pci, 0x4c47_0122, inst as u32);
+            nv_rs_bringup_note(self.pci, 0x4c47_0123, root as u32);
+            nv_rs_bringup_note(self.pci, 0x4c47_0124, pde28_lo);
+            nv_rs_bringup_note(self.pci, 0x4c47_0125, pdb_lo);
+        }
+    }
+
+    /// GK208 (Kepler) kernel CE self-test through the real UVM CE path
+    /// with a VRAM ring and BAR1-pool USERD slot: `uvm_create_vas` +
+    /// `uvm_map_range` (mmu_v1 small PTs) + `uvm_bind_ce_channel`, then
+    /// the GK110/GK104 bind sequence (nouveau gk208_fifo: CCSR runlist
+    /// bits before bind_inst, start 0x400) with GK104 RAMFC fields, CE0
+    /// runlist 4 submit, one pushbuffer (`SET_OBJECT(0xA0B5)` + 1-word
+    /// semaphore release), BAR1-pool GP_PUT doorbell, semaphore poll,
+    /// real teardown phases. Notes 0x4c47_0130..0x137.
+    #[inline(never)]
+    fn kepler_ce_selftest(&mut self) {
+        use nv_rs_core::gpu::gv100_ce_scrub as ce;
+        const VA: u64 = 0x1_0000_0000;
+        const SEQ: u32 = 0x4b45_5031; // "KEP1"
+        const CHID: u32 = 0x40;
+        const TSG: u32 = 0x20;
+        let mut stage = 0u32;
+        let mut rl_status = 0u32;
+        if !self.active || self.pci.is_null() {
+            return;
+        }
+        let Some(binding) = self.live_pascal_userd() else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0133, 1) };
+            return;
+        };
+        let slot = u64::from(CHID) * nv_rs_core::fifo::USERD_BYTES as u64;
+        if slot + 0x200 > binding.bytes {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0133, 1) };
+            return;
+        }
+        let userd = binding.data + slot;
+        let Some((root, _)) = self.uvm_create_vas() else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0133, 1) };
+            return;
+        };
+        stage = 2;
+        let Some(ring) = self.alloc_vram(0x3000, 0x1000) else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0133, stage) };
+            return;
+        };
+        self.pramin_zero(ring, 0x3000);
+        self.pramin_zero(userd, nv_rs_core::fifo::USERD_BYTES as u64);
+        let mut mapped = false;
+        for _ in 0..3 {
+            if self.uvm_map_range(root, root, VA, ring, 0x3000, true).is_some() {
+                mapped = true;
+                break;
+            }
+        }
+        if !mapped {
+            stage = 3;
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0133, stage) };
+            return;
+        }
+        stage = 4;
+        let Some(inst) = self.uvm_bind_ce_channel(CHID, root, VA, 128, userd)
+        else {
+            stage = 5;
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0133, stage) };
+            return;
+        };
+        stage = 6;
+        self.wr32(0x2250, 0xa008);
+        // GK110/GK104 bind sequence + RAMFC fields (nouveau gk208_fifo).
+        self.wr32(0x204, 3);
+        self.wr32(0x2a04, self.rd32(0x2a04) | 0xbfff_ffff);
+        for q in 0..2u64 {
+            let b = 0x40000 + q * 0x2000;
+            self.wr32(b + 0x13c, self.rd32(b + 0x13c) & !0x1000_0100);
+            self.wr32(b + 0x108, 0xffff_ffff);
+            self.wr32(b + 0x10c, 0xffff_feff);
+            self.wr32(b + 0x148, 0xffff_ffff);
+            self.wr32(b + 0x14c, 0xffff_ffff);
+            self.wr32(b + 0x12c, 0x000f_4240);
+        }
+        self.pramin_write32(inst + 0x30, 0xffff_f902);
+        self.pramin_write32(inst + 0x94, 0x3000_0fff);
+        self.pramin_write32(inst + 0xac, 0x1f);
+        self.pramin_write32(inst + 0xb8, 0xf800_0000);
+        self.pramin_write32(inst + 0xf4, 0);
+        self.pramin_write32(inst + 0xfc, 0x1000_0010);
+        self.flush_bus();
+        self.flush_bus();
+        {
+            let base = CCSR_BASE + 8 * u64::from(CHID);
+            let reg4 = base + 4;
+            self.wr32(reg4, self.rd32(reg4) | 0x800); // stop (ENABLE_CLR)
+            self.wr32(base, 0); // unbind
+            self.wr32(reg4, (self.rd32(reg4) & !0x000f_0000) | (4 << 16));
+            if let Ok(bw) = nv_rs_core::fifo::ccsr_binding(inst, Aperture::Video) {
+                self.wr32(base, bw);
+            }
+            self.wr32(reg4, self.rd32(reg4) | 0x400); // start
+            self.flush_bus();
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_01cc, self.rd32(reg4));
+                nv_rs_bringup_note(self.pci, 0x4c47_01cd, self.rd32(base));
+            }
+        }
+        rl_status = self
+            .uvm_submit_ce_runlist(4, &[(TSG as u16, CHID as u16, inst, userd)])
+            .0;
+        stage = 7;
+        // Pushbuffer at ring+0x1000 (VA+0x1000): HOST 64-bit semaphore
+        // release (PBDMA-executed, clc46f offsets verified in-tree).
+        let pb = ring + 0x1000;
+        let sem_va = VA + 0x2000;
+        self.pramin_write32(pb, ce::method_inc(0, 0x5c, 5));
+        self.pramin_write32(pb + 4, sem_va as u32);
+        self.pramin_write32(pb + 8, (sem_va >> 32) as u32);
+        self.pramin_write32(pb + 12, SEQ);
+        self.pramin_write32(pb + 16, 0);
+        self.pramin_write32(pb + 20, 0x0110_0001); // HOST_SEM_RELEASE_WFI_64BIT
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 6);
+        self.pramin_write32(ring, gp[0]);
+        self.pramin_write32(ring + 4, gp[1]);
+        self.flush_bus();
+        self.wr32(0x2100, 0xffff_ffff);
+        self.wr32(0x2140, 0x7fff_ffff);
+        stage = 8;
+        // Doorbell: GP_PUT=1 via PRAMIN preset + BAR1-pool write, poll sem.
+        let ring_doorbell = |this: &mut Self| {
+            this.pramin_write32(userd + 0x8c, 0);
+            this.flush_bus();
+            let va = 0x20_0000u64 + slot;
+            let off = va & !0xfff;
+            if unsafe { nv_rs_pci_bar1_map(this.pci, off, 0x1000) } == 0 {
+                let rel = (va & 0xfff) + 0x8c;
+                let _ = unsafe { nv_rs_pci_bar1_write32(this.pci, rel, 1u32) };
+                unsafe { nv_rs_pci_bar1_unmap(this.pci) };
+            }
+            this.flush_bus();
+            unsafe {
+                nv_rs_bringup_note(this.pci, 0x4c47_017a, this.pramin_read32(userd + 0x8c))
+            };
+        };
+        let _ = self.flush_tlb(root);
+        ring_doorbell(self);
+        let mut won = false;
+        for round in 0..2 {
+            for i in 0..60_000u32 {
+                if self.pramin_read32(ring + 0x2000) == SEQ {
+                    won = true;
+                    break;
+                }
+                if i % 1000 == 999 {
+                    unsafe { nv_rs_os_busy_us(1000) };
+                }
+            }
+            if won || round == 1 {
+                break;
+            }
+            {
+                let reg = CCSR_BASE + 4 + 8 * u64::from(CHID);
+                self.wr32(reg, self.rd32(reg) | 0x100);
+            }
+            self.wr32(0x2a00, 1 << 4);
+            let _ = self.uvm_submit_ce_runlist(4, &[(TSG as u16, CHID as u16, inst, userd)]);
+            ring_doorbell(self);
+        }
+        stage = if won { 10 } else { 9 };
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0130, self.pramin_read32(ring + 0x2000));
+            nv_rs_bringup_note(self.pci, 0x4c47_0131, self.pramin_read32(userd + 0x88));
+            nv_rs_bringup_note(self.pci, 0x4c47_0132, self.pramin_read32(userd + 0x8c));
+            nv_rs_bringup_note(self.pci, 0x4c47_0133, stage);
+            nv_rs_bringup_note(self.pci, 0x4c47_0134, rl_status);
+            nv_rs_bringup_note(self.pci, 0x4c47_0135, self.rd32(0x2100));
+            nv_rs_bringup_note(
+                self.pci,
+                0x4c47_0137,
+                self.rd32(CCSR_BASE + 4 + 8 * u64::from(CHID)),
+            );
+            nv_rs_bringup_note(self.pci, 0x4c47_013f, self.rd32(0x254c));
+            for i in 0..10u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0200 + i as u32, self.rd32(0x42048 + i * 4));
+            }
+            nv_rs_bringup_note(self.pci, 0x4c47_0210, self.rd32(0x42084));
+            nv_rs_bringup_note(self.pci, 0x4c47_0211, self.rd32(0x42088));
+            nv_rs_bringup_note(self.pci, 0x4c47_0212, self.rd32(0x42018));
+            nv_rs_bringup_note(self.pci, 0x4c47_0213, self.rd32(0x42014));
+            nv_rs_bringup_note(self.pci, 0x4c47_0214, self.rd32(0x42000));
+            for i in 0..16u64 {
+                nv_rs_bringup_note(self.pci, 0x4c47_0220 + i as u32, self.rd32(0x23e0 + i * 4));
+            }
+            nv_rs_bringup_note(self.pci, 0x4c47_0219, self.rd32(0x409100));
+            nv_rs_bringup_note(self.pci, 0x4c47_021a, self.rd32(0x40910c));
+            nv_rs_bringup_note(self.pci, 0x4c47_021b, self.rd32(0x41a100));
+            nv_rs_bringup_note(self.pci, 0x4c47_0215, self.rd32(0x104000));
+            nv_rs_bringup_note(self.pci, 0x4c47_0216, self.rd32(0x104904));
+            nv_rs_bringup_note(self.pci, 0x4c47_0217, self.rd32(0x104908));
+            nv_rs_bringup_note(self.pci, 0x4c47_0218, self.rd32(0x104f14));
+            nv_rs_bringup_note(self.pci, 0x4c47_01f6, self.pramin_read32(ring + 0x1000));
+            nv_rs_bringup_note(self.pci, 0x4c47_01f7, self.pramin_read32(ring + 0x1004));
+            nv_rs_bringup_note(self.pci, 0x4c47_01f8, self.pramin_read32(ring));
+            nv_rs_bringup_note(self.pci, 0x4c47_01f9, self.pramin_read32(ring + 4));
+            nv_rs_bringup_note(self.pci, 0x4c47_01e4, self.rd32(0x42108));
+            nv_rs_bringup_note(self.pci, 0x4c47_01e6, self.rd32(0x42120));
+        }
+        // Real teardown phases.
+        let _ = self.uvm_disable_preempt_ce_channel(TSG, CHID);
+        let _ = self.uvm_submit_ce_runlist(4, &[]);
+        let _ = self.uvm_finish_unbind_ce_channel(CHID);
+        self.flush_bus();
+    }
+
     pub fn activate_legacy(
         &mut self,
         gpu_id: u32,
@@ -3689,12 +4267,22 @@ impl LiveEngine {
     ) -> Result<(), i32> {
         self.gpu_id = gpu_id;
         self.pci = pci;
-        self.arch_mode = if profile.id.is_maxwell() {
+        self.arch_mode = if profile.id.is_maxwell() || profile.id.is_kepler() {
+            // GK208 uses the Maxwell (MMU v1, legacy 8-byte runlist) paths.
             EngineArchMode::Maxwell(profile.id)
         } else {
             EngineArchMode::Pascal(profile.id)
         };
         self.num_channels = profile.max_channels;
+        // `_nv045760rm`: NV_PFB_PRI_MMU_CTRL (0x100c80) bit 0 selects the
+        // Maxwell global big-page size (0 = 128 KiB -> 17, 1 = 64 KiB -> 16).
+        if profile.id.is_maxwell() || profile.id.is_kepler() {
+            self.maxwell_big_page_shift =
+                match self.read_pascal_register(0x10_0c80) {
+                    Some(ctrl) if ctrl & 1 != 0 => 16,
+                    _ => 17,
+                };
+        }
         let (cursor, floor, _video_last) = nv_rs_core::mmu::vram::legacy_vram_window(vram_bytes);
         self.vram_floor = floor;
         self.vram_cursor = cursor;
@@ -3747,7 +4335,17 @@ impl LiveEngine {
             self.pramin_zero(ctx_vram, main_sz);
             self.gr_ctx_vram = ctx_vram;
         }
+        // Kepler PFIFO bind snoops the instance block through the BAR1 VM;
+        // without a bound BAR1 directory bind fails (SNOOP_WITHOUT_BAR1).
+        // Kepler only: Pascal programs BAR1_BLOCK itself for USERD pages.
+        if profile.id.is_kepler() && !self.has_pascal_userd_bar1() {
+            self.setup_legacy_bar1(vram_bytes);
+        }
         self.active = true;
+        // Kepler CE pushbuffer self-test (one-shot, torn down before return).
+        if profile.id.is_kepler() {
+            self.kepler_ce_selftest();
+        }
         Ok(())
     }
 
@@ -4260,6 +4858,22 @@ impl Engine for LiveEngine {
         // - Runlist 5: NVENC2 (0x1d)
         // - Runlists 6..=12: CE2..CE8 (0x0b..=0x11)
         match engine {
+            // GK208 (Kepler): PTOP at BAR0 0x22700 puts CE0 on runlist 4
+            // (live dump: type1->4, type3->0), unlike GM107's shared rl0.
+            9..=17 if matches!(self.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208)) => {
+                let words = (0..64).map(|index| {
+                    let offset = mmu_v1::NV_PTOP_DEVICE_INFO_BASE + index * 4;
+                    let mut word = 0;
+                    if unsafe { nv_rs_pci_read32(self.pci, u64::from(offset), &mut word) } == 0 {
+                        word
+                    } else {
+                        u32::MAX
+                    }
+                });
+                legacy_fifo::pascal_copy_runlists(words)
+                    .and_then(|copy| copy[(engine - 9) as usize].map(u32::from))
+                    .or(Some(0))
+            }
             // Maxwell: CE2 (engine 11) is GRCE and shares runlist 0 with GR0.
             11 if matches!(self.arch_mode, EngineArchMode::Maxwell(_)) => Some(0),
             9..=17
@@ -4297,6 +4911,13 @@ impl Engine for LiveEngine {
             engine_mode_84c: Some(2),
             subdevice: 0,
         }
+    }
+
+    fn maxwell_pdb_big_page_64k(&self, _gpu: u32) -> bool {
+        matches!(
+            self.arch_mode,
+            EngineArchMode::Maxwell(ChipId::Gm200 | ChipId::Gm204 | ChipId::Gm206)
+        ) && self.maxwell_big_page_shift == 16
     }
 
     fn timestamp(&mut self, _gpu: u32) -> [u32; 2] {
@@ -4549,7 +5170,11 @@ impl Engine for LiveEngine {
     }
 
     fn pascal_userd_slot(&self, _gpu: u32, channel: u32) -> Result<Option<(u64, u64)>, NvStatus> {
-        if !matches!(self.arch_mode, EngineArchMode::Pascal(ChipId::Gp100 | ChipId::Gp104)) {
+        if !matches!(
+            self.arch_mode,
+            EngineArchMode::Maxwell(_)
+                | EngineArchMode::Pascal(ChipId::Gp100 | ChipId::Gp104)
+        ) {
             return Ok(None);
         }
         let binding = self.live_pascal_userd().ok_or(status::NOT_SUPPORTED)?;
@@ -4617,11 +5242,11 @@ impl Engine for LiveEngine {
         self.record_channel(channel);
         let reg = CCSR_BASE + 4 + 8 * u64::from(channel);
         let cur = self.rd32(reg);
-        if self.arch_mode.is_legacy_8b_runlist() && !self.arch_mode.is_pascal() {
-            self.exec_legacy_mmio(legacy_fifo::ccsr_enable_mmio(channel, cur));
-        } else {
-            self.wr32(reg, cur | 0x400);
-        }
+        // `_nv040207rm` CCSR ENABLE_SET (bit 10, 0x400) for Maxwell as well
+        // as Pascal/Volta: the legacy `_nv027818rm` 0x100 write is
+        // FORCE_CTX_RELOAD (bit 8) and never sets ENABLE (bit 0), so the
+        // channel is never loaded by PFIFO (verified live on GM107/GK208).
+        self.wr32(reg, cur | 0x400);
         let _ = self.rd32(reg);
         status::OK
     }
@@ -4781,6 +5406,7 @@ impl Engine for LiveEngine {
                 };
                 words
             } else {
+                // `_nv055353rm` layout (shared by Maxwell and GK208 Kepler).
                 legacy_fifo::encode_runlist_tsg_v1(tsg_id, tsg_len, ts_scale, ts_timeout)
             };
             self.pramin_write32(base, v1[0]);
@@ -4809,16 +5435,20 @@ impl Engine for LiveEngine {
         let buf = self.runlist_bufs[rl][usize::from(self.runlist_flip[rl])];
         let base = buf + u64::from(self.runlist_write_pos);
         if self.arch_mode.is_legacy_8b_runlist() {
-            // Maxwell & Pascal (`_nv040406rm`): 8-byte CHID runlist entry.
-            // `fifo::single_channel_runlist`: CHID lives in entry[2][11:0].
+            // Maxwell (`_nv055350rm`) & Pascal (`_nv040406rm`): 8-byte CHID
+            // runlist entry. `fifo::single_channel_runlist`: CHID lives in
+            // entry[2][11:0], inst_phys in entry[2][31:12] | (entry[3][7:0]
+            // << 32), inst_target in entry[0][5:4].
             let chid = entry[2] & 0x0fff;
+            let inst_phys = u64::from(entry[2] & !0xfff) | (u64::from(entry[3] & 0xff) << 32);
+            let target = (entry[0] >> 4) & 0x3;
             let v1 = if self.arch_mode.is_pascal() {
                 let Some(words) = legacy_fifo::encode_pascal_runlist_channel(entry) else {
                     return status::INVALID_ARGUMENT;
                 };
                 words
             } else {
-                legacy_fifo::encode_runlist_channel_v1(chid)
+                legacy_fifo::encode_runlist_channel_v1(chid, inst_phys, target)
             };
             self.pramin_write32(base, v1[0]);
             self.pramin_write32(base + 4, v1[1]);
@@ -4869,12 +5499,43 @@ impl Engine for LiveEngine {
         if cleared {
             status::OK
         } else {
-            if self.arch_mode.is_pascal() {
-                let pending = self.rd32(eng_rl_reg);
-                unsafe {
-                    nv_rs_bringup_note(self.pci, 0x4c47_00de, runlist);
-                    nv_rs_bringup_note(self.pci, 0x4c47_00df, pending);
+            // Diagnostic readbacks for all legacy arches (was Pascal-only):
+            // runlist id, ENG_RUNLIST pending word, BASE/SUBMIT readbacks,
+            // PFIFO intr status, CCSR ch0 status.
+            let pending = self.rd32(eng_rl_reg);
+            let base_rb = self.rd32(RUNLIST_BASE_REG);
+            let submit_rb = self.rd32(RUNLIST_SUBMIT_REG);
+            let intr = self.rd32(0x2100);
+            let bind_code = self.rd32(0x252c);
+            // Clear PFIFO bind-error interrupt (nouveau gk104_fifo_intr_bind ack).
+            if intr & 1 != 0 {
+                self.wr32(0x2100, 1);
+            }
+            let ccsr0 = self.rd32(CCSR_BASE + 4);
+            let spoon = self.rd32(0x204);
+            let pbdma_2a04 = self.rd32(0x2a04);
+            let pbdma_2a00 = self.rd32(0x2a00);
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_00de, runlist);
+                nv_rs_bringup_note(self.pci, 0x4c47_00df, pending);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f0, base_rb);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f1, submit_rb);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f2, intr);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f3, ccsr0);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f4, buf as u32);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f5, bind_code);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f6, spoon);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f7, pbdma_2a04);
+                nv_rs_bringup_note(self.pci, 0x4c47_00f8, pbdma_2a00);
+                // PFIFO bind-error detail block 0x2520..0x2540 (codes 0x100+i)
+                // and BAR1_BLOCK (0x1704) window state.
+                for i in 0..9u32 {
+                    let v = self.rd32(0x2520 + u64::from(i) * 4);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0100 + i, v);
                 }
+                nv_rs_bringup_note(self.pci, 0x4c47_0110, self.rd32(0x1704));
+                nv_rs_bringup_note(self.pci, 0x4c47_0111, self.rd32(0x2254));
+                nv_rs_bringup_note(self.pci, 0x4c47_0112, self.rd32(0x262c));
             }
             NvStatus(0x65) // NV_ERR_TIMEOUT
         }
@@ -6145,6 +6806,11 @@ impl Engine for LiveEnginePool {
                 subdevice: 0,
             },
         }
+    }
+
+    fn maxwell_pdb_big_page_64k(&self, gpu: u32) -> bool {
+        self.by_gpu(gpu)
+            .is_some_and(|e| e.maxwell_pdb_big_page_64k(gpu))
     }
 
     fn timestamp(&mut self, gpu: u32) -> [u32; 2] {

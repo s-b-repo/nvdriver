@@ -11,6 +11,9 @@ const GV100: &[u8] = b"nvidia-rs/580.178.04/gv100.fw\0";
 const GM20X: &[u8] = b"nvidia-rs/580.178.04/gm20x.fw\0";
 const GP100: &[u8] = b"nvidia-rs/580.178.04/gp100.fw\0";
 const GP10X: &[u8] = b"nvidia-rs/580.178.04/gp10x.fw\0";
+/// No GK208 pack exists in-tree; the resulting load failure is handled by
+/// legacy callers as "no firmware pack" (never feed a Maxwell pack).
+const GK208: &[u8] = b"nvidia-rs/gk208.fw\0";
 
 unsafe extern "C" {
     fn nv_rs_firmware_request(
@@ -82,6 +85,7 @@ impl LoadedPack {
     ) -> Result<Self, Error> {
         use nv_rs_core::gpu::legacy_hal::chip::ChipId;
         let path = match chip_id {
+            ChipId::Gk208 => GK208,
             ChipId::Gm107 | ChipId::Gm108 | ChipId::Gm200 | ChipId::Gm204 | ChipId::Gm206 => GM20X,
             ChipId::Gp100 => GP100,
             ChipId::Gp102 | ChipId::Gp104 | ChipId::Gp106 | ChipId::Gp107 | ChipId::Gp108 => GP10X,

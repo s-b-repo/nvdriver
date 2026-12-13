@@ -328,6 +328,9 @@ const _: () = {
 ///   and `BLACKWELL_COMPUTE_B` (`0xcec0`).
 pub const fn arch_uvm_classes(family: ArchFamily) -> (u32, u32, u32, u32) {
     match family {
+        // GK208 UVM tuple `(host, CE, compute, counters)` from the 470.256.02
+        // REA (`reports/kepler-gk208-470-class-and-arch-REA.md` section 2.5).
+        ArchFamily::Kepler => (0xa06f, 0xa0b5, 0xa0c0, 0),
         ArchFamily::Maxwell1 => (0xa16f, 0xb0b5, 0xb0c0, 0),
         ArchFamily::Maxwell2 => (0xb06f, 0xb0b5, 0xb1c0, 0),
         ArchFamily::Pascal => (0xc06f, 0xc0b5, 0xc0c0, 0),
@@ -364,6 +367,7 @@ pub const fn arch_uvm_classes_for_chip(
 pub const fn arch_uvm_classes_for_boot0(boot0: u32) -> (u32, u32, u32, u32) {
     let arch = (boot0 >> 20) & 0x1ff;
     let family = match arch {
+        0x100..=0x10f => ArchFamily::Kepler,
         0x110..=0x11f => ArchFamily::Maxwell1,
         0x120..=0x12f => ArchFamily::Maxwell2,
         0x130..=0x13f => ArchFamily::Pascal,

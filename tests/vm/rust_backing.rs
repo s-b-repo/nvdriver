@@ -11,6 +11,8 @@ mod bar1_bringup;
 mod clock;
 #[path = "../../src/nvidia/kernel/device_software.rs"]
 mod device_software;
+#[path = "../../src/nvidia/kernel/devinit_bringup.rs"]
+mod devinit_bringup;
 #[path = "../../src/nvidia/kernel/dma.rs"]
 mod dma;
 #[path = "../../src/nvidia/kernel/fifo_bringup.rs"]
@@ -23,6 +25,10 @@ mod gpu;
 mod gpu_registry;
 #[path = "gpu_registry.rs"]
 mod gpu_registry_test;
+#[path = "../../src/nvidia/kernel/gk208_csdata.rs"]
+mod gk208_csdata;
+#[path = "../../src/nvidia/kernel/gk208_fecs_fw.rs"]
+mod gk208_fecs_fw;
 #[path = "../../src/nvidia/kernel/gr_bringup.rs"]
 mod gr_bringup;
 #[path = "../../src/nvidia/kernel/gsp_bringup.rs"]

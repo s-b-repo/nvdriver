@@ -363,3 +363,34 @@ When opening a **GPU Bring-Up Report** issue on GitHub, please include:
 3. Implement the clean-room Rust algorithm in `#![no_std]`, add unit tests covering every architecture branch and error code, and verify `tools/validate_all.sh` + `make modules` before re-testing on hardware.
 
 See [docs/PARITY_AND_UNLOCKS.md](PARITY_AND_UNLOCKS.md) and [docs/REPLAY_TESTING.md](REPLAY_TESTING.md) for current architecture parity status and offline replay testing details.
+
+---
+
+## 8. GK208M (GT 740M) laptop runbook (experimental, 2026-12-13)
+
+Host: Toshiba Satellite L50-A0329 (Intel HD4600 primary display, Debian 13,
+kernel `6.12.121+deb13-amd64`). NVIDIA GK208M `10de:1292` is secondary;
+nouveau is blacklisted at boot (`/etc/modprobe.d/nvdriver-gk208.conf` +
+initramfs) so **no driver binds by default** — never live-unbind nouveau
+(it hangs/UAFs; recovery is a user-run reboot).
+
+Trial pattern (all hardware commands `timeout`-guarded, foreground):
+
+```sh
+make modules   # in ~/nvdriver-pr972; gate must pass (stack <= 1024)
+sudo cp kernel-open/nvidia_rs.ko /lib/modules/$(uname -r)/updates/nvdriver/
+sudo depmod -a $(uname -r)
+timeout -k 5 60 sudo insmod /lib/modules/$(uname -r)/updates/nvdriver/nvidia_rs.ko \
+  pci_target=0000:01:00.0 hardware_inventory=1
+timeout -k 15 180 python3 ~/probe_device.py   # RMAPI/UVM live probe
+dmesg > ~/gk208-capture/dmesg-trial<N>.txt    # bringup notes 0x4c47_xxxx
+timeout -k 5 30 sudo rmmod nvidia_rs
+```
+
+Key live checkpoints: `SCHEDULE (post-register-channel) status 0x0`,
+BAR1 pool publish note `0x4c470075 = 0x10000200`, FECS hub-ready note
+`0x4c470233`, FECS size note `0x4c470004` (real size vs `0x180000` default).
+Known stall: CE pushbuffer execution stops after `SET_OBJECT`
+(`PBENTRY` on PBDMA1, semaphore never lands) — see `HANDOFF.md` §12 and
+`~/gk208-capture/RUN-REPORT-v3.md` for the full evidence trail and rollback
+(remove the modprobe blacklist, `depmod -a`, `update-initramfs -u`, reboot).

@@ -254,7 +254,7 @@ pub const fn nvdisp_user_area(class: DispChannelClass, channel_num: u32) -> Disp
 /// at `0x6f0000`.
 pub const fn disp_sf_user_area(family: ArchFamily) -> DispUserArea {
     let offset = match family {
-        ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => {
+        ArchFamily::Kepler | ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => {
             regs::NV_UDISP_EVO_SFUSER_BASE
         }
         ArchFamily::Volta
@@ -1985,7 +1985,9 @@ pub fn ring_forward(from: u32, to: u32) -> Option<u32> {
 /// `family`.
 pub const fn disp_notify_complete_value(family: ArchFamily) -> u32 {
     match family {
-        ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => DISP_NOTIFY_EVO_DONE,
+        ArchFamily::Kepler | ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal => {
+            DISP_NOTIFY_EVO_DONE
+        }
         _ => DISP_NOTIFY_NVDISP_DONE,
     }
 }
@@ -2387,7 +2389,10 @@ impl DisplayEngineState {
         let (ch_num, area) = if let Ok(cls) = DispChannelClass::from_rm_class(rm_class) {
             let is_nvdisp = !matches!(
                 self.family,
-                ArchFamily::Maxwell1 | ArchFamily::Maxwell2 | ArchFamily::Pascal
+                ArchFamily::Kepler
+                    | ArchFamily::Maxwell1
+                    | ArchFamily::Maxwell2
+                    | ArchFamily::Pascal
             );
             // The legacy EVO channel classes keep EVO numbering on every family: NVKMS
             // allocates 0x927c base channels per head even on NvDisplay

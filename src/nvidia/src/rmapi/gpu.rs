@@ -9536,7 +9536,8 @@ impl<const N: usize, A: RmAlloc> Objects for Bound<'_, N, A> {
             channel::CLASS_SHARE => self.context_share(object, params),
             channel::CLASS_CHANNEL
             | channel::CLASS_CHANNEL_MAXWELL
-            | channel::CLASS_CHANNEL_PASCAL => self.gpfifo_channel(object, params, scope),
+            | channel::CLASS_CHANNEL_PASCAL
+            | channel::CLASS_CHANNEL_KEPLER => self.gpfifo_channel(object, params, scope),
             channel::CLASS_COMPUTE
             | channel::CLASS_COMPUTE_MAXWELL_A
             | channel::CLASS_COMPUTE_MAXWELL_B

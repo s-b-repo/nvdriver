@@ -40,7 +40,34 @@ use nv_rs_abi::NvStatus;
 pub const CLASS_GROUP: u32 = 0xa06c;
 pub const CLASS_SHARE: u32 = 0x9067;
 pub const CLASS_CHANNEL: u32 = 0xc36f;
+/// Kepler GPFIFO channel class (`KEPLER_CHANNEL_GPFIFO_A`, GK208 `0xa06f` in
+/// `resources.rs`; 470.256.02 REA in PR #972 report section 2.1).
+pub const CLASS_CHANNEL_KEPLER: u32 = 0xa06f;
+pub const CLASS_CHANNEL_KEPLER_B: u32 = 0xa16f;
 pub const CLASS_CHANNEL_MAXWELL: u32 = 0xb06f;
+
+/// GPFIFO classes whose channels use the MMU v1 instance image
+/// (`_nv040835rm` PDB + `_nv028300rm` Maxwell RAMFC slots, no Volta
+/// subcontext table): `KEPLER_CHANNEL_GPFIFO_B` (`0xa16f`, GM107/GM108)
+/// and Maxwell (`0xb06f`). GK208 (`0xa06f`, GM108 silicon, MMU v1) is
+/// included for the same reason; it is the only admitted Kepler product.
+pub const fn is_maxwell_channel_class(class: u32) -> bool {
+    matches!(
+        class,
+        CLASS_CHANNEL_KEPLER_B | CLASS_CHANNEL_MAXWELL | CLASS_CHANNEL_KEPLER
+    )
+}
+
+/// Derives GM20x PDB bit 11 (`big_page_64k`) consistently for both root
+/// switches and channel construction: 8192 entries select 128 KiB big
+/// pages, 16384 select 64 KiB, everything else inherits the engine rule.
+pub const fn gm20x_big_page_64k_for_entries(entries: u32, engine_big_page_64k: bool) -> bool {
+    match entries {
+        8_192 => false,
+        16_384 => true,
+        _ => engine_big_page_64k,
+    }
+}
 pub const CLASS_CHANNEL_PASCAL: u32 = 0xc06f;
 pub const CLASS_COMPUTE: u32 = 0xc3c0;
 pub const CLASS_COMPUTE_MAXWELL_A: u32 = 0xb0c0;
@@ -271,6 +298,13 @@ pub trait Engine {
     /// GPU-object inputs of the RAMFC image (`_nv027965rm`, `_nv027989rm`,
     /// `_nv028020rm`). No hardware access.
     fn ramfc_policy(&mut self, gpu: u32) -> RamfcPolicy;
+
+    /// Returns true on GM20x when the live Maxwell MMU v1 page tree uses
+    /// 64 KiB big pages (`PDB_BIG_PAGE_64K`, bit 11 of `word_200` in
+    /// `_nv040836rm`). GM10x always returns false.
+    fn maxwell_pdb_big_page_64k(&self, _gpu: u32) -> bool {
+        false
+    }
 
     /// `tmrGetCurrentTime` for a notification record: R 0x9410 (high word), R 0x9400 (low
     /// word), R 0x9410 again (the high word must not have changed). Returns the two words
@@ -2239,6 +2273,7 @@ impl<A: RmAlloc> Table<A> {
                 client: request.client,
                 group: &group,
                 gpu: request.gpu,
+                class: request.class,
                 id,
                 veid,
                 runqueue,
@@ -2368,7 +2403,24 @@ impl<A: RmAlloc> Table<A> {
     ) -> NvStatus {
         let gpu = physical.gpu;
         let instance = physical.instance;
-        let base = PdbWords::new(&physical.directory, physical.space.space.fault_capable);
+        let maxwell_v1 = is_maxwell_channel_class(physical.class);
+        let base = if maxwell_v1 {
+            // GM10x (`0xa16f`, `_nv040835rm`) never sets PDB bit 11; GM20x
+            // (`0xb06f`, `_nv040836rm`) uses the entry-count/engine rule.
+            let big_page_64k = physical.class == CLASS_CHANNEL_MAXWELL
+                && gm20x_big_page_64k_for_entries(
+                    physical.directory.entries,
+                    engine.maxwell_pdb_big_page_64k(gpu),
+                );
+            PdbWords::new_v1(&physical.directory, big_page_64k)
+        } else {
+            PdbWords::new(&physical.directory, physical.space.space.fault_capable)
+        };
+        let va_limit = if maxwell_v1 {
+            physical.space.space.limit.min((1u64 << 40) - 1) & 0x00ff_ffff_f000
+        } else {
+            physical.space.space.limit
+        };
         // `_nv019335rm` -> `_nv040832rm`.
         let result = engine.instance_begin(gpu, instance, Phase::Directory);
         if result != status::OK {
@@ -2397,10 +2449,9 @@ impl<A: RmAlloc> Table<A> {
             let space = resolver.space(physical.client, share.space).ok()?;
             Some(PdbWords::new(&space.directory?, space.space.fault_capable))
         };
-        let mut result = image::directory_words(base, physical.space.space.limit, &mut |op| {
-            apply(engine, gpu, instance, op)
-        });
-        if result == status::OK {
+        let mut result =
+            image::directory_words(base, va_limit, &mut |op| apply(engine, gpu, instance, op));
+        if result == status::OK && !maxwell_v1 {
             result = image::subcontext_words(&space_of, &mut |op| apply(engine, gpu, instance, op));
         }
         engine.instance_end(gpu, instance, Phase::Directory);
@@ -2429,7 +2480,9 @@ impl<A: RmAlloc> Table<A> {
         }
         let mut result = engine.instance_zero(gpu, instance, 0, image::RAMFC_BYTES);
         if result == status::OK {
-            result = ramfc(&parameters, &mut |op| apply(engine, gpu, instance, op));
+            result = ramfc(&parameters, maxwell_v1, &mut |op| {
+                apply(engine, gpu, instance, op)
+            });
         }
         engine.instance_end(gpu, instance, Phase::Ramfc);
         if result != status::OK {
@@ -4725,6 +4778,7 @@ struct Physical<'a> {
     client: u32,
     group: &'a Group,
     gpu: u32,
+    class: u32,
     id: u32,
     veid: u32,
     runqueue: u8,
@@ -4747,12 +4801,20 @@ struct Physical<'a> {
 /// The RAMFC of a new channel as the write sequence of `_nv028300rm`; the values are
 /// those of `fifo::initialize_ramfc`.
 #[inline(never)]
-fn ramfc(parameters: &RamfcParameters, sink: &mut dyn FnMut(Op) -> NvStatus) -> NvStatus {
+fn ramfc(
+    parameters: &RamfcParameters,
+    maxwell_v1: bool,
+    sink: &mut dyn FnMut(Op) -> NvStatus,
+) -> NvStatus {
     let mut memory = [0u8; image::RAMFC_IMAGE_BYTES];
     if fifo::initialize_ramfc(&mut memory, *parameters, &mut ImageOnly).is_err() {
         return status::INVALID_ARGUMENT;
     }
-    image::ramfc_words(&memory, parameters, sink)
+    if maxwell_v1 {
+        image::ramfc_words_maxwell(&memory, parameters, sink)
+    } else {
+        image::ramfc_words(&memory, parameters, sink)
+    }
 }
 
 impl<A: RmAlloc> RunlistOwner for Table<A> {

@@ -1194,3 +1194,82 @@ correction to earlier claims, and the stale counts in older sections, is in
 `reports/HANDOFF-history-through-2026-11-20.md`. Its newest material is near the top under
 "APPROVED NEXT HARDWARE STEPS" and "First hardware execution"; older sections describe earlier
 revisions and may be superseded by later entries in the same file.
+
+## 12. GK208 (GeForce GT 740M) experimental bring-up — status snapshot (2026-12-13)
+
+Experimental, uncommitted working tree on branch `pr972` in `~/nvdriver-pr972`
+(28 files changed). Full live evidence: `~/gk208-capture/RUN-REPORT-v3.md`
+(trials 1-129, `probe-trial*.txt` / `dmesg-trial*.txt`). Host: Toshiba Satellite
+L50-A0329, Debian 13, kernel `6.12.121+deb13-amd64`, Intel HD4600 display kept
+primary throughout; NVIDIA `10de:1292` (GK208M, subsystem `1179:fa47`) is ours
+alone via `pci_target=0000:01:00.0`. nouveau is blacklisted at boot
+(`/etc/modprobe.d/nvdriver-gk208.conf` + initramfs) — **never live-unbind
+nouveau** (hangs/UAF; reboot to recover, user's run only).
+
+### Done and live-verified on GK208
+- Admission: `GK208_PRODUCTS` (`10de:1292`), `ArchFamily::Kepler (0x10)`,
+  `ChipId::Gk208` legacy profile (hal `0x16`, MMU V1, ACR none), classes
+  compute `0xa0c0` / 3D `0xa097` / channel `0xa06f` / CE `0xa0b5`.
+- VBIOS POST: ACPI `_ROM` capture + BIT/rammap parse + init-script interpreter
+  (all 6 POST scripts, `done_mask=0x3f`); VRAM sizing via GF108 FBPA method =
+  2048 MiB (FBPA `0x11020c = 0x800` after POST).
+- First-open legacy stages complete; RMAPI chain live on
+  `/dev/nvidia-rs-rmapi-ctl`: root/device/subdevice/vaspace/group/share/video/
+  notifier/channel allocs, `BIND=0`, `PROMOTE_CTX=0`,
+  `GET_GID_INFO` UUID `ee20a344d831c6ea5353564e18221424`.
+- UVM: `INITIALIZE/REGISTER_GPU/GET_UUID_TABLE/REGISTER_GPU_VASPACE/
+  REGISTER_CHANNEL` all status 0.
+- **PFIFO `SCHEDULE = 0x0`** (was `0x65` TIMEOUT / `BIND_ERROR 2
+  SNOOP_WITHOUT_BAR1`): fixed by (a) BAR1 VM bind + identity map in legacy
+  activation, (b) `NV_PFIFO_BAR1_USERD_BASE (0x2254) = 0x10000000`, later
+  superseded by (c) the Maxwell BAR1 USERD pool (`bind_maxwell_userd_bar1`,
+  VA `0x200000`, verified round-trip, `0x2254=0x10000200`) ported from
+  upstream PR #643. `BIND_STATUS (0x1710)` bus-errors on GK208 (treated as
+  complete); stale BAR1_BLOCK from prior loads is fini'd before pool bind.
+- Runlist fixes: TSG header `_nv055353rm` layout (was BAD_TSG `0x20`),
+  channel entry word1 = inst phys + target (`_nv055350rm`), CCSR enable
+  `0x400` (`_nv040207rm`; `0x100` never set ENABLE), PTOP CE runlist decode
+  (CE0 = runlist 4).
+- Channel construction: Maxwell dispatch ported from PR #643
+  (`PdbWords::new_v1`, `ramfc_words_maxwell`, skip Volta subcontext table,
+  `uvm_bind_ce_channel` Maxwell branch). Userspace probe still schedules 0
+  with the new image.
+- GK110 bind sequence in CE self-test (nouveau `gk208_fifo`): CCSR runlist
+  bits before bind_inst + start `0x400` + GK104 RAMFC fields + GK208 runq
+  init (`0x4012c=0xf4240`, HCE regs). Channel **assigns to PBDMA1**
+  (`ON_PBDMA_CTX_RELOAD`, SCHED_ERROR 0), GP fetch works (HW GP_GET=1 on
+  control entries; USERD GP_GET writeback reg `0x225c` is badf on GK208),
+  PB fetch completes, parser consumes `SET_OBJECT`.
+- FECS/GPCCS falcon boot implemented: GK104 hub/gpc microcode extracted
+  from nouveau embedded headers (`gk208_fecs_fw.rs`), falcon PIO load +
+  reset + hub start in adapter first-open (GK208 only, once per load);
+  csdata packs extracted (`gk208_csdata.rs`, 199 entries) and
+  `gf100_gr_init_csdata` mailbox protocol implemented in adapter boot.
+- Tests: `cargo test --workspace` all suites pass; module gate passes
+  (stack 1016, IBT enforced); `cargo clippy -p nv-rs-core` clean.
+
+### Left / blocked (in order)
+1. **CE pushbuffer execution stalls after `SET_OBJECT`** (`PBENTRY` latched
+   on PBDMA1, semaphore never lands, ctx-load never completes). FECS hub
+   reached ready once via the self-test boot path (clean BIOS-halted state)
+   but adapter-path boot wedges the hub (garbage status) — HW falcon state
+   persists across `rmmod`, so a **cold reboot is needed to retest cleanly**
+   (user's run; emergency reboot script in AGENTS.md if ever hung).
+2. **FECS golden discovery** still defaults (`0x180000`): FECS method push
+   needs a fully initialized ctxctl (csdata + hub/GPC init complete).
+3. **No compute execution, no display modeset** (Intel stays primary by
+   design), **UVM `MEM_MAP` still stubbed** (RESERVE/COMMIT handlers are
+   stubs) — implementing MEM_MAP dispatch to drive CE via the real
+   `channel_allocate` FFI is the path once ctx-load completes.
+4. `tools/validate_all.sh` not fully green on this laptop (live step needs
+   interactive sudo; guest/clippy fixes landed but full re-run pending).
+5. Working tree uncommitted; no PR pushed for GK208 work yet.
+
+### Trial pattern that works
+`make modules` -> copy `kernel-open/nvidia_rs.ko` to
+`/lib/modules/$(uname -r)/updates/nvdriver/` + `depmod -a` ->
+`insmod ... pci_target=0000:01:00.0 hardware_inventory=1` (timeout-guarded) ->
+`python3 ~/probe_device.py` (holds `/dev/nvidia-rs-0000:01:00.0`, uses
+`/dev/nvidia-rs-rmapi-ctl`, negotiate `580.178.04`) -> capture `dmesg` ->
+`rmmod`. Rollback (user reboot): remove
+`/etc/modprobe.d/nvdriver-gk208.conf`, `depmod -a`, `update-initramfs -u`, reboot.

@@ -57,6 +57,8 @@ mod ga10x_objects;
 mod gpu;
 #[allow(dead_code)]
 mod gpu_registry;
+mod gk208_csdata;
+mod gk208_fecs_fw;
 mod gr_bringup;
 mod gsp_bringup;
 #[cfg(not(nv_rs_edu_guest))]

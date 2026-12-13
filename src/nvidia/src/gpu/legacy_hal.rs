@@ -125,6 +125,9 @@ pub mod chip {
 
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum ChipId {
+        /// Kepler GK208 (arch 0x10, impl 8), e.g. GeForce GT 740M. Class IDs
+        /// from the 470.256.02 REA (`reports/kepler-gk208-470-class-and-arch-REA.md`).
+        Gk208,
         Gm107,
         Gm108,
         Gm200,
@@ -164,6 +167,9 @@ pub mod chip {
         /// Per-chip pre-GSP firmware pack name for Maxwell/Pascal bring-up.
         pub const fn firmware_pack_name(self) -> &'static str {
             match self {
+                // No GK208 firmware pack exists in-tree; absence is handled by
+                // callers as "no ACR/FECS pack" (never feed a Maxwell pack).
+                Self::Gk208 => "gk208.fw",
                 Self::Gm107 | Self::Gm108 | Self::Gm200 | Self::Gm204 | Self::Gm206 => "gm20x.fw",
                 Self::Gp100 => "gp100.fw",
                 Self::Gp102 | Self::Gp104 | Self::Gp106 | Self::Gp107 | Self::Gp108 => "gp10x.fw",
@@ -175,7 +181,7 @@ pub mod chip {
         /// or `None` on GM107/GM108 which do not support ACR (`_nv016915rm`).
         pub const fn acr_firmware_bundles(self) -> Option<(u32, u32)> {
             match self {
-                Self::Gm107 | Self::Gm108 => None,
+                Self::Gk208 | Self::Gm107 | Self::Gm108 => None,
                 Self::Gm200 | Self::Gm204 | Self::Gm206 => Some((0x0114_32b8, 0x0114_3200)),
                 Self::Gp100 => Some((0x0114_3290, 0x0114_31b8)),
                 Self::Gp102 | Self::Gp104 | Self::Gp106 | Self::Gp107 | Self::Gp108 => {
@@ -189,7 +195,14 @@ pub mod chip {
         }
 
         pub const fn is_pascal(self) -> bool {
-            !self.is_maxwell()
+            matches!(
+                self,
+                Self::Gp100 | Self::Gp102 | Self::Gp104 | Self::Gp106 | Self::Gp107 | Self::Gp108
+            )
+        }
+
+        pub const fn is_kepler(self) -> bool {
+            matches!(self, Self::Gk208)
         }
     }
 
@@ -730,6 +743,87 @@ pub mod mmu_v1 {
                 expect: 0,
             },
         ]
+    }
+
+    /// One 2 MiB Maxwell MMU v1 BAR1 page-table span backed by owned VRAM.
+    ///
+    /// Layout at `table`:
+    /// - `+0x0000` (4 KiB): root PDE table; PDE 0 points to `+0x1000` with `PdeSize::Eighth`.
+    /// - `+0x1000` (32 KiB): small 4 KiB PTE table (4096 slots; covers `[0, 16 MiB)` at 128 KiB
+    ///   big-page mode and `[0, 8 MiB)` at 64 KiB big-page mode).
+    ///
+    /// Because `VA = 0x20_0000` (2 MiB) and `bytes <= 0x20_0000` (4 MiB end < 8 MiB),
+    /// `PDE` index is always `0` and small PTE indices `[512..512 + pages)` stay in bounds for
+    /// both 64 KiB and 128 KiB hardware big-page settings.
+    pub struct Bar1VramSpan {
+        table: u64,
+        data: u64,
+        pages: u16,
+    }
+
+    impl Bar1VramSpan {
+        pub const PAGE: u64 = 0x1000;
+        pub const VA: u64 = 0x20_0000;
+        /// 1 page root PDE + 8 pages (32 KiB) `PdeSize::Eighth` small PT.
+        pub const TABLE_BYTES: u64 = 9 * Self::PAGE;
+
+        pub fn new(table: u64, data: u64, bytes: u64) -> Option<Self> {
+            if table == 0
+                || data == 0
+                || bytes == 0
+                || bytes > Self::VA
+                || (table | data | bytes) & (Self::PAGE - 1) != 0
+            {
+                return None;
+            }
+            let table_end = table.checked_add(Self::TABLE_BYTES)?;
+            let data_end = data.checked_add(bytes)?;
+            if table_end > 1 << 37 || data_end > 1 << 37 || (table < data_end && data < table_end) {
+                return None;
+            }
+            Some(Self {
+                table,
+                data,
+                pages: (bytes / Self::PAGE) as u16,
+            })
+        }
+
+        pub fn pde0(&self) -> (u64, u64) {
+            let pde = encode_pde_multi(PdeMultiParams {
+                aperture_big: PdeAperture::Invalid,
+                size: PdeSize::Eighth,
+                addr_big: 0,
+                vol_big: false,
+                aperture_small: PdeAperture::VideoMemory,
+                vol_small: false,
+                addr_small: self.table + Self::PAGE,
+            });
+            (0, pde)
+        }
+
+        pub fn pte(&self, index: u16) -> Option<(u64, u64)> {
+            if index >= self.pages {
+                return None;
+            }
+            let page = u64::from(index);
+            let small_slot = (Self::VA / Self::PAGE) + page;
+            let word = encode_pte(PteParams {
+                valid: true,
+                privilege: false,
+                read_only: false,
+                encrypted: false,
+                phys_addr: self.data + page * Self::PAGE,
+                peer_id: 0,
+                volatile: false,
+                aperture: PteAperture::VideoMemory,
+                lock: false,
+                kind: NV_MMU_PTE_KIND_PITCH,
+                comptagline: 0,
+                read_disable: false,
+                write_disable: false,
+            });
+            Some((Self::PAGE + small_slot * 8, word))
+        }
     }
 }
 
@@ -1752,27 +1846,55 @@ pub mod fifo {
         (fields == 0).then_some(copy)
     }
 
-    /// Encode an 8-byte Maxwell/Pascal channel runlist entry (`NV_RAMRL_ENTRY` type=CHID).
-    pub const fn encode_runlist_channel_v1(chid: u32) -> [u32; 2] {
-        [chid & 0x0fff, 0]
+    /// Encode an 8-byte Maxwell channel runlist entry (`_nv055350rm`):
+    /// word0 = chid, word1 = instance page | target << 28. Word1==0 makes
+    /// PFIFO load the channel from phys 0 and stall in PENDING.
+    pub const fn encode_runlist_channel_v1(chid: u32, inst_phys: u64, target: u32) -> [u32; 2] {
+        let w0 = chid & 0x0fff;
+        let w1 = (((inst_phys >> 12) as u32) & 0x0fff_ffff) | ((target & 0x3) << 28);
+        [w0, w1]
     }
 
-    /// Encode an 8-byte Maxwell/Pascal TSG header runlist entry (`NV_RAMRL_ENTRY` type=TSG).
-    /// - word0: bit 0 = 1 (`TYPE_TSG`), bits `15:8` = timeslice (`scale << 4 | timeout`),
-    ///   bits `23:16` = `tsg_length`
-    /// - word1: bits `11:0` = `tsg_id`
+    /// Encode an 8-byte Kepler (GK104/GK110-family) TSG header runlist entry
+    /// (nouveau `gk110_runl_insert_cgrp`):
+    /// - word0: `cgid` bits `11:0`, `TYPE_TSG` bit 13 (`0x2000`),
+    ///   `scale << 14`, `timeout << 18`, `chan_nr << 26`
+    /// - word1: 0
+    /// Using the Maxwell encoding below on GK208 PFIFO raises
+    /// SCHED_ERROR BAD_TSG (0x20).
+    pub const fn encode_runlist_tsg_kepler(
+        tsg_id: u32,
+        tsg_length: u8,
+        timeslice_scale: u8,
+        timeslice_timeout: u8,
+    ) -> [u32; 2] {
+        let w0 = (tsg_id & 0x0fff)
+            | 0x2000
+            | (((timeslice_scale as u32) & 0xf) << 14)
+            | ((timeslice_timeout as u32) << 18)
+            | ((tsg_length as u32) << 26);
+        [w0, 0]
+    }
+
+    /// Encode an 8-byte Maxwell TSG header runlist entry (`_nv055353rm`,
+    /// `fifoRunlistWriteChannelGroup_GK110`):
+    /// - word0: bits `11:0` = `tsg_id`, bit 13 = `TYPE_TSG`,
+    ///   bits `17:14` = `timeslice_scale`, bits `25:18` = `timeslice_timeout`,
+    ///   bits `31:26` = `tsg_length`
+    /// - word1: 0
+    /// (The previous layout read as length 0 on PFIFO: BAD_TSG.)
     pub const fn encode_runlist_tsg_v1(
         tsg_id: u32,
         tsg_length: u8,
         timeslice_scale: u8,
         timeslice_timeout: u8,
     ) -> [u32; 2] {
-        let w0 = 1u32
-            | (((timeslice_timeout as u32) & 0xf) << 8)
-            | (((timeslice_scale as u32) & 0xf) << 12)
-            | ((tsg_length as u32) << 16);
-        let w1 = tsg_id & 0x0fff;
-        [w0, w1]
+        let w0 = (tsg_id & 0x0fff)
+            | (1u32 << 13)
+            | (((timeslice_scale as u32) & 0xf) << 14)
+            | (((timeslice_timeout as u32) & 0xff) << 18)
+            | (((tsg_length as u32) & 0x3f) << 26);
+        [w0, 0]
     }
 
     /// Pascal TSG identifier, timeslice and member count share word zero.
@@ -2055,7 +2177,21 @@ mod tests {
 
     #[test]
     fn maxwell_pascal_chip_profiles_match_rea_hal_table() {
-        assert_eq!(MAXWELL_PASCAL_PROFILES.len(), 11);
+        // 11 stock 580 Maxwell/Pascal rows + GK208 (470 REA, hal 22).
+        assert_eq!(MAXWELL_PASCAL_PROFILES.len(), 12);
+        let gk208 = chip::profile_for_hal_index(0x16).expect("GK208 hal 22 profile");
+        assert_eq!(gk208.id, chip::ChipId::Gk208);
+        assert_eq!((gk208.arch, gk208.impl_id), (0x10, 0x08));
+        assert_eq!(gk208.gr_class, 0xa097);
+        assert_eq!(gk208.compute_class, 0xa0c0);
+        assert_eq!(gk208.gpfifo_class, 0xa06f);
+        assert_eq!(gk208.copy_class, 0xa0b5);
+        assert_eq!(
+            chip::profile_for_pmc_boot(0x1080_00a1, 0x108a_1012)
+                .unwrap()
+                .id,
+            chip::ChipId::Gk208
+        );
         for &(hal_idx, arch, impl_id, mmu_ver, sparse, acr_bundle, pri_reset, rl_bytes, max_ch) in
             ORIGINAL_MAXWELL_PASCAL_PROFILES
         {
@@ -2458,8 +2594,11 @@ mod tests {
         assert_eq!(fifo::runlist_entry_size(chip::ChipId::Gm107), 8);
         assert_eq!(fifo::runlist_entry_size(chip::ChipId::Gp100), 8);
         assert_eq!(fifo::runlist_entry_size(chip::ChipId::Gp108), 8);
-        assert_eq!(fifo::encode_runlist_channel_v1(0x42), [0x42, 0]);
-        assert_eq!(fifo::encode_runlist_tsg_v1(7, 4, 3, 8), [0x0004_3801, 7]);
+        assert_eq!(
+            fifo::encode_runlist_channel_v1(0x42, 0x7_ca7e_000, 0),
+            [0x42, 0x0007_ca7e]
+        );
+        assert_eq!(fifo::encode_runlist_tsg_v1(7, 4, 3, 8), [0x1020_e007, 0]);
         assert_eq!(
             fifo::encode_pascal_runlist_tsg(7, 8, 4, 0x80),
             Some([0x2201_2007, 0])

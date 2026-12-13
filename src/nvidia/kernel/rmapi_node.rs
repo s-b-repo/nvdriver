@@ -2265,7 +2265,23 @@ pub(crate) unsafe fn activate_legacy_runtime(
             });
             facts.vram_total_bytes = total_vram;
             facts.uuid = nv_rs_core::rmapi::gpu::try_compute_gpu_uuid_from_fuses(try_rd)
-                .unwrap_or([core::hint::black_box(0u8); 16]);
+                .unwrap_or_else(|| {
+                    // GK208 fuse registers do not answer the GV100-style fuse
+                    // read, so fall back to the same synthetic UUID that
+                    // `gpu_gid_info` synthesizes (pci ids + boot0 + gpu_id).
+                    // Keeping facts.uuid identical here registers that UUID
+                    // with the UVM interface below instead of a zero UUID.
+                    let w0 = facts.pci_device_id ^ 0x5631_3030;
+                    let w1 = facts.pci_subsystem_id ^ facts.boot0;
+                    let w2 = gpu_id ^ 0x4e56_5253;
+                    let w3 = facts.boot0.rotate_left(13) ^ gpu_id.rotate_right(5);
+                    let mut uuid = [0u8; 16];
+                    uuid[0..4].copy_from_slice(&w0.to_le_bytes());
+                    uuid[4..8].copy_from_slice(&w1.to_le_bytes());
+                    uuid[8..12].copy_from_slice(&w2.to_le_bytes());
+                    uuid[12..16].copy_from_slice(&w3.to_le_bytes());
+                    uuid
+                });
             if let Some((bver, oem)) = nv_rs_core::rmapi::nvml_ctrl::read_prom_bios_version(&rd) {
                 facts.bios_version = bver;
                 facts.bios_oem_version = oem;
