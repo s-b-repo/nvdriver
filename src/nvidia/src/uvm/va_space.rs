@@ -1436,6 +1436,33 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
         }
     }
 
+    /// `uvm_api_mem_map`: map a previously created external range. The
+    /// allocation must already be attached by `MAP_EXTERNAL_ALLOCATION`
+    /// (recorded as an `ExternalMap`); an unmapped external range is
+    /// refused rather than fake-mapped.
+    fn mem_map(&self, block: &[u8]) -> NvStatus {
+        let (base, length) = (get64(block, 0), get64(block, 8));
+        if range_invalid(base, length, PAGE_SIZE_4K) {
+            return status::INVALID_ADDRESS;
+        }
+        let end = base + length - 1;
+        let covered = self
+            .find(base)
+            .and_then(|index| self.ranges[index])
+            .is_some_and(|range| range.kind == RangeKind::External && range.end >= end);
+        if !covered {
+            return status::INVALID_ADDRESS;
+        }
+        let mapped = self.maps[..self.map_count]
+            .iter()
+            .any(|m| m.start <= base && m.end >= end);
+        if mapped {
+            status::OK
+        } else {
+            status::INVALID_ADDRESS
+        }
+    }
+
     /// `uvm_api_map_external_allocation` -> `uvm_map_external_allocation`.
     fn map_external_allocation(
         &mut self,
@@ -3533,14 +3560,7 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
                 }
             }
             ioctl::UVM_SET_STREAM_RUNNING | ioctl::UVM_SET_STREAM_STOPPED => status::OK,
-            ioctl::UVM_MEM_MAP => {
-                let len = get64(block, 8);
-                if len == 0 {
-                    status::INVALID_ARGUMENT
-                } else {
-                    status::OK
-                }
-            }
+            ioctl::UVM_MEM_MAP => self.mem_map(block),
             ioctl::UVM_ADD_SESSION => {
                 put32(block, 0x10, 1); // sessionIndex = 1
                 status::OK
