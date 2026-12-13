@@ -4066,6 +4066,7 @@ impl LiveEngine {
     /// GK208 GR-runlist HOST-semaphore discriminator test (trial153):
     /// same bind/runlist machinery as the CE self-test but on GR runlist
     /// 0 with a HOST-only pushbuffer. Notes 0x4c470a00+.
+    #[allow(dead_code)]
     #[inline(never)]
     fn kepler_gr_selftest(&mut self) {
         use nv_rs_core::gpu::gv100_ce_scrub as ce;
@@ -4290,17 +4291,6 @@ impl LiveEngine {
         self.pramin_write32(inst + 0xfc, 0x1000_0010);
         self.flush_bus();
         self.flush_bus();
-        // Instance/USERD image dump for offline RAMFC field diff (trial141).
-        unsafe {
-            for i in 0..64u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_06d0 + i as u32, self.pramin_read32(inst + i * 4));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0720 + i as u32, self.pramin_read32(userd + i * 4));
-            }
-            nv_rs_bringup_note(self.pci, 0x4c47_0730, inst as u32);
-            nv_rs_bringup_note(self.pci, 0x4c47_0731, root as u32);
-        }
         {
             let base = CCSR_BASE + 8 * u64::from(CHID);
             let reg4 = base + 4;
@@ -4358,12 +4348,6 @@ impl LiveEngine {
             };
         };
         let _ = self.flush_tlb(root);
-        // PBDMA1 shadow snapshot before doorbell (trial144).
-        unsafe {
-            for i in 0..32u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_07b0 + i as u32, self.rd32(0x42000 + i * 4));
-            }
-        }
         ring_doorbell(self);
         let mut won = false;
         for round in 0..2 {
@@ -4531,124 +4515,6 @@ impl LiveEngine {
                 self.rd32(CCSR_BASE + 4 + 8 * u64::from(CHID)),
             );
             nv_rs_bringup_note(self.pci, 0x4c47_013f, self.rd32(0x254c));
-            for i in 0..10u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0200 + i as u32, self.rd32(0x42048 + i * 4));
-            }
-            nv_rs_bringup_note(self.pci, 0x4c47_0210, self.rd32(0x42084));
-            nv_rs_bringup_note(self.pci, 0x4c47_0211, self.rd32(0x42088));
-            nv_rs_bringup_note(self.pci, 0x4c47_0212, self.rd32(0x42018));
-            nv_rs_bringup_note(self.pci, 0x4c47_0213, self.rd32(0x42014));
-            nv_rs_bringup_note(self.pci, 0x4c47_0214, self.rd32(0x42000));
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0220 + i as u32, self.rd32(0x23e0 + i * 4));
-            }
-            nv_rs_bringup_note(self.pci, 0x4c47_0219, self.rd32(0x409100));
-            nv_rs_bringup_note(self.pci, 0x4c47_021a, self.rd32(0x40910c));
-            nv_rs_bringup_note(self.pci, 0x4c47_021b, self.rd32(0x41a100));
-            nv_rs_bringup_note(self.pci, 0x4c47_0215, self.rd32(0x104000));
-            nv_rs_bringup_note(self.pci, 0x4c47_0216, self.rd32(0x104904));
-            nv_rs_bringup_note(self.pci, 0x4c47_0217, self.rd32(0x104908));
-            nv_rs_bringup_note(self.pci, 0x4c47_0218, self.rd32(0x104f14));
-            nv_rs_bringup_note(self.pci, 0x4c47_01f6, self.pramin_read32(ring + 0x1000));
-            nv_rs_bringup_note(self.pci, 0x4c47_01f7, self.pramin_read32(ring + 0x1004));
-            nv_rs_bringup_note(self.pci, 0x4c47_01f8, self.pramin_read32(ring));
-            nv_rs_bringup_note(self.pci, 0x4c47_01f9, self.pramin_read32(ring + 4));
-            nv_rs_bringup_note(self.pci, 0x4c47_01e4, self.rd32(0x42108));
-            nv_rs_bringup_note(self.pci, 0x4c47_01e6, self.rd32(0x42120));
-            // PFIFO engine status slots (0x2640+id*8), PBDMA1 regs, CE0 regs.
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0750 + i as u32, self.rd32(0x2640 + i * 4));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0760 + i as u32, self.rd32(0x24000 + i * 4));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0770 + i as u32, self.rd32(0x104900 + i * 4));
-            }
-            for (i, reg) in [
-                0x2200u64, 0x2204, 0x2208, 0x220c, 0x2210, 0x2214, 0x2218, 0x221c, 0x2250, 0x2254,
-                0x225c, 0x2628, 0x262c, 0x2630, 0x2634, 0x254c,
-            ]
-            .iter()
-            .enumerate()
-            {
-                nv_rs_bringup_note(self.pci, 0x4c47_0780 + i as u32, self.rd32(*reg));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0790 + i as u32, self.rd32(0x40000 + i * 4));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_07a0 + i as u32, self.rd32(0x42000 + i * 4));
-            }
-            for i in 0..32u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_07d0 + i as u32, self.rd32(0x42000 + i * 4));
-            }
-            for i in 0..8u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_07f0 + i as u32, self.rd32(0x2800 + i * 4));
-            }
-            nv_rs_bringup_note(self.pci, 0x4c47_07f8, self.rd32(0x204));
-            // Runq1 intr block at stall (trial150): window+0xc0..0x160.
-            for i in 0..40u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_09a0 + i as u32, self.rd32(0x420c0 + i * 4));
-            }
-            // PDE walk for GP VA (trial149): decode with driver mmu_v1.
-            {
-                let shift = self.maxwell_v1_big_shift();
-                nv_rs_bringup_note(self.pci, 0x4c47_0840, u64::from(shift) as u32);
-                if let Ok(w) = nv_rs_core::gpu::legacy_hal::mmu_v1::walk_va(VA + 0x1000, shift as u8) {
-                    let pde_addr = root + u64::from(w.pde_index) * 8;
-                    let lo = self.pramin_read32(pde_addr);
-                    let hi = self.pramin_read32(pde_addr + 4);
-                    let raw = u64::from(hi) << 32 | u64::from(lo);
-                    let dec = nv_rs_core::gpu::legacy_hal::mmu_v1::decode_pde_multi(raw);
-                    nv_rs_bringup_note(self.pci, 0x4c47_0841, w.pde_index);
-                    nv_rs_bringup_note(self.pci, 0x4c47_0842, lo);
-                    nv_rs_bringup_note(self.pci, 0x4c47_0843, hi);
-                    nv_rs_bringup_note(self.pci, 0x4c47_0844, dec.addr_small as u32);
-                    nv_rs_bringup_note(self.pci, 0x4c47_0845, (dec.addr_small >> 32) as u32);
-                    nv_rs_bringup_note(self.pci, 0x4c47_0846, dec.addr_big as u32);
-                    // First words of the small PT page.
-                    for i in 0..8u64 {
-                        nv_rs_bringup_note(
-                            self.pci,
-                            0x4c47_0850 + i as u32,
-                            self.pramin_read32(dec.addr_small + i * 4),
-                        );
-                    }
-                }
-            }
-            // PDB words + USERD GP fields at stall (trial146).
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0800 + i as u32, self.pramin_read32(inst + 0x200 + i * 4));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0810 + i as u32, self.pramin_read32(userd + 0x80 + i * 4));
-            }
-            // Runm masks, runq intr, runlist buffer (trial147).
-            nv_rs_bringup_note(self.pci, 0x4c47_0820, self.rd32(0x2390));
-            nv_rs_bringup_note(self.pci, 0x4c47_0821, self.rd32(0x2394));
-            nv_rs_bringup_note(self.pci, 0x4c47_0822, self.rd32(0x2a00));
-            nv_rs_bringup_note(self.pci, 0x4c47_0823, self.rd32(0x2c00));
-            nv_rs_bringup_note(self.pci, 0x4c47_0824, self.rd32(0x2284 + 4 * 8));
-            nv_rs_bringup_note(self.pci, 0x4c47_0825, self.rd32(0x4a00));
-            nv_rs_bringup_note(self.pci, 0x4c47_0826, self.rd32(0x2100));
-            for i in 0..9u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0990 + i as u32, self.rd32(0x2520 + i * 4));
-            }
-            // PDE3 root words: first 8 + around PDE64 (byte 512).
-            for i in 0..8u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0900 + i as u32, self.pramin_read32(root + i * 4));
-            }
-            for i in 0..16u64 {
-                nv_rs_bringup_note(self.pci, 0x4c47_0910 + i as u32, self.pramin_read32(root + 0x1e0 + i * 4));
-            }
-            {
-                let rlbuf = self.runlist_bufs[4][(self.runlist_flip[4] ^ 1) as usize];
-                for i in 0..8u64 {
-                    nv_rs_bringup_note(self.pci, 0x4c47_0830 + i as u32, self.pramin_read32(rlbuf + i * 8));
-                }
-                nv_rs_bringup_note(self.pci, 0x4c47_0838, rlbuf as u32);
-            }
         }
         // Real teardown phases.
         let _ = self.uvm_disable_preempt_ce_channel(TSG, CHID);
@@ -4743,49 +4609,11 @@ impl LiveEngine {
             self.setup_legacy_bar1(vram_bytes);
         }
         self.active = true;
-        // GK208: FECS golden save into gr_ctx_vram (trial163). Temp GR
-        // instance with ectx VA -> gr_ctx_vram, header word +0x1c = 1,
-        // then mailbox method 0x09 (fecs_golden_save).
-        if profile.id.is_kepler() && self.gr_ctx_vram != 0 {
-            self.pramin_write32(self.gr_ctx_vram + 0x1c, 1);
-            let map_bytes = main_sz.div_ceil(0x1000) * 0x1000;
-            let mut saved = false;
-            if let Some((root, _)) = self.uvm_create_vas() {
-                let gva = 0x2000_0000u64;
-                if self
-                    .uvm_map_range(root, root, gva, self.gr_ctx_vram, map_bytes, true)
-                    .is_some()
-                {
-                    if let Some(binding) = self.live_pascal_userd() {
-                        let slot = 0x42u64 * nv_rs_core::fifo::USERD_BYTES as u64;
-                        if slot + 0x200 <= binding.bytes {
-                            let userd = binding.data + slot;
-                            self.pramin_zero(userd, nv_rs_core::fifo::USERD_BYTES as u64);
-                            if let Some(inst) = self.uvm_bind_ce_channel(0x42, root, gva, 128, userd) {
-                                self.pramin_write32(inst + 0x210, (gva as u32) | 4);
-                                self.pramin_write32(inst + 0x214, (gva >> 32) as u32);
-                                self.flush_bus();
-                                let st = nv_rs_core::gpu::gr_golden::fecs_golden_save(self, inst);
-                                unsafe {
-                                    nv_rs_bringup_note(pci, 0x4c47_0b00, st.0);
-                                    nv_rs_bringup_note(pci, 0x4c47_0b01, self.rd32(0x409800));
-                                    nv_rs_bringup_note(pci, 0x4c47_0b02, self.pramin_read32(self.gr_ctx_vram));
-                                }
-                                saved = st == nv_rs_abi::NvStatus::OK;
-                                // Unbind temp channel (no runlist entry was made).
-                                self.wr32(CCSR_BASE + 8 * 0x42, 0);
-                                self.flush_bus();
-                            }
-                        }
-                    }
-                }
-            }
-            let _ = saved;
-        }
         // Kepler CE pushbuffer self-test (one-shot, torn down before return).
         if profile.id.is_kepler() {
             self.kepler_ce_selftest();
-            self.kepler_gr_selftest();
+            // GR self-test disabled: GR ctx-load needs golden generation
+            // (see HANDOFF); kepler_gr_selftest kept for that work.
         }
         Ok(())
     }

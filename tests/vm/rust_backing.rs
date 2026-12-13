@@ -29,6 +29,8 @@ mod gpu_registry_test;
 mod gk208_csdata;
 #[path = "../../src/nvidia/kernel/gk208_fecs_fw.rs"]
 mod gk208_fecs_fw;
+#[path = "../../src/nvidia/kernel/gk208_gr_packs.rs"]
+mod gk208_gr_packs;
 #[path = "../../src/nvidia/kernel/gk208_pmu_fw.rs"]
 mod gk208_pmu_fw;
 #[path = "../../src/nvidia/kernel/gr_bringup.rs"]

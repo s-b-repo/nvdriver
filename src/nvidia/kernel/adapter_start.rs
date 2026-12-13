@@ -3258,6 +3258,23 @@ fn boot_maxwell_pascal_pre_gsp_inner(
                     nv_rs_bringup_note(pci, 0x4c47_06c2, rd_enc(&mut guard, 0x104904));
                 }
             }
+            {
+                // GR mmio init packs (nouveau gf100_gr_mmio over
+                // gk208_gr_pack_mmio): initialize GR unit registers so
+                // FECS golden save / ctx-load see valid state.
+                for &(addr, count, pitch, data) in &crate::gk208_gr_packs::GK208_GR_PACK {
+                    let mut a = addr;
+                    let mut left = count;
+                    while left > 0 {
+                        let _ = guard.write(a, data);
+                        a = a.wrapping_add(pitch);
+                        left -= 1;
+                    }
+                }
+                unsafe {
+                    nv_rs_bringup_note(pci, 0x4c47_06b4, rd_enc(&mut guard, 0x400700));
+                }
+            }
             // Nouveau gf100_gr_init pre-ctxctl prelude: mask 0x400500
             // clear, then set 0x400500=0x10001, 0x400100/0x40013c=
             // all-ones, 0x400124=2.
