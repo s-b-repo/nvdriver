@@ -4060,6 +4060,141 @@ impl LiveEngine {
     /// semaphore release), BAR1-pool GP_PUT doorbell, semaphore poll,
     /// real teardown phases. Notes 0x4c47_0130..0x137.
     #[inline(never)]
+    /// GK208 GR-runlist HOST-semaphore discriminator test (trial153):
+    /// same bind/runlist machinery as the CE self-test but on GR runlist
+    /// 0 with a HOST-only pushbuffer. Notes 0x4c470a00+.
+    #[inline(never)]
+    fn kepler_gr_selftest(&mut self) {
+        use nv_rs_core::gpu::gv100_ce_scrub as ce;
+        const VA: u64 = 0x1_0000_0000;
+        const SEQ: u32 = 0x4752_3101;
+        const CHID: u32 = 0x41;
+        const TSG: u32 = 0x21;
+        let mut stage = 0u32;
+        if !self.active || self.pci.is_null() {
+            return;
+        }
+        let Some(binding) = self.live_pascal_userd() else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 1) };
+            return;
+        };
+        let slot = u64::from(CHID) * nv_rs_core::fifo::USERD_BYTES as u64;
+        if slot + 0x200 > binding.bytes {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 1) };
+            return;
+        }
+        let userd = binding.data + slot;
+        let Some((root, _)) = self.uvm_create_vas() else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 2) };
+            return;
+        };
+        let Some(ring) = self.alloc_vram(0x3000, 0x1000) else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 3) };
+            return;
+        };
+        self.pramin_zero(ring, 0x3000);
+        self.pramin_zero(userd, nv_rs_core::fifo::USERD_BYTES as u64);
+        let mut mapped = false;
+        for _ in 0..3 {
+            if self.uvm_map_range(root, root, VA, ring, 0x3000, true).is_some() {
+                mapped = true;
+                break;
+            }
+        }
+        if !mapped {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 4) };
+            return;
+        }
+        let Some(inst) = self.uvm_bind_ce_channel(CHID, root, VA, 128, userd) else {
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 5) };
+            return;
+        };
+        stage = 6;
+        self.wr32(0x204, 3);
+        self.wr32(0x2200, self.rd32(0x2200) | 1);
+        self.wr32(0x2a04, self.rd32(0x2a04) | 0xbfff_ffff);
+        self.pramin_write32(inst + 0x30, 0xffff_f902);
+        self.pramin_write32(inst + 0x94, 0x3000_0fff);
+        self.pramin_write32(inst + 0xac, 0x1f);
+        self.pramin_write32(inst + 0xb8, 0xf800_0000);
+        self.pramin_write32(inst + 0xf4, 0);
+        self.pramin_write32(inst + 0xfc, 0x1000_0010);
+        self.pramin_write32(inst + 0x9c, 0x0000_0100);
+        self.flush_bus();
+        self.flush_bus();
+        {
+            let base = CCSR_BASE + 8 * u64::from(CHID);
+            let reg4 = base + 4;
+            self.wr32(reg4, self.rd32(reg4) | 0x800);
+            self.wr32(base, 0);
+            self.wr32(reg4, self.rd32(reg4) & !0x000f_0000);
+            if let Ok(bw) = nv_rs_core::fifo::ccsr_binding(inst, Aperture::Video) {
+                self.wr32(base, bw);
+            }
+            self.wr32(reg4, self.rd32(reg4) | 0x400);
+            self.flush_bus();
+        }
+        let rl_status = self
+            .uvm_submit_ce_runlist(0, &[(TSG as u16, CHID as u16, inst, userd)])
+            .0;
+        stage = 7;
+        let pb = ring + 0x1000;
+        let sem_va = VA + 0x2000;
+        self.pramin_write32(pb, ce::method_inc(0, 0x5c, 5));
+        self.pramin_write32(pb + 4, sem_va as u32);
+        self.pramin_write32(pb + 8, (sem_va >> 32) as u32);
+        self.pramin_write32(pb + 12, SEQ);
+        self.pramin_write32(pb + 16, 0);
+        self.pramin_write32(pb + 20, 0x0110_0001);
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 6);
+        self.pramin_write32(ring, gp[0]);
+        self.pramin_write32(ring + 4, gp[1]);
+        self.flush_bus();
+        self.wr32(0x2100, 0xffff_ffff);
+        self.wr32(0x2140, 0x7fff_ffff);
+        stage = 8;
+        let _ = self.flush_tlb(root);
+        self.pramin_write32(userd + 0x8c, 0);
+        self.flush_bus();
+        {
+            let va = 0x20_0000u64 + slot;
+            let off = va & !0xfff;
+            if unsafe { nv_rs_pci_bar1_map(self.pci, off, 0x1000) } == 0 {
+                let rel = (va & 0xfff) + 0x8c;
+                let _ = unsafe { nv_rs_pci_bar1_write32(self.pci, rel, 1u32) };
+                unsafe { nv_rs_pci_bar1_unmap(self.pci) };
+            }
+        }
+        self.flush_bus();
+        let mut won = false;
+        for i in 0..60_000u32 {
+            if self.pramin_read32(ring + 0x2000) == SEQ {
+                won = true;
+                break;
+            }
+            if i % 1000 == 999 {
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+        }
+        stage = if won { 10 } else { 9 };
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0a00, self.pramin_read32(ring + 0x2000));
+            nv_rs_bringup_note(self.pci, 0x4c47_0a01, stage);
+            nv_rs_bringup_note(self.pci, 0x4c47_0a02, rl_status);
+            nv_rs_bringup_note(
+                self.pci,
+                0x4c47_0a03,
+                self.rd32(CCSR_BASE + 4 + 8 * u64::from(CHID)),
+            );
+            nv_rs_bringup_note(self.pci, 0x4c47_0a04, self.rd32(0x2100));
+            nv_rs_bringup_note(self.pci, 0x4c47_0a05, self.rd32(0x2640));
+        }
+        let _ = self.uvm_disable_preempt_ce_channel(TSG, CHID);
+        let _ = self.uvm_submit_ce_runlist(0, &[]);
+        let _ = self.uvm_finish_unbind_ce_channel(CHID);
+        self.flush_bus();
+    }
+
     fn kepler_ce_selftest(&mut self) {
         use nv_rs_core::gpu::gv100_ce_scrub as ce;
         const VA: u64 = 0x1_0000_0000;
@@ -4141,6 +4276,7 @@ impl LiveEngine {
         self.pramin_write32(inst + 0xb8, 0xf800_0000);
         self.pramin_write32(inst + 0xf4, 0);
         self.pramin_write32(inst + 0xfc, 0x1000_0010);
+        self.pramin_write32(inst + 0x9c, 0x0000_0100);
         self.flush_bus();
         self.flush_bus();
         // Instance/USERD image dump for offline RAMFC field diff (trial141).
@@ -4485,6 +4621,7 @@ impl LiveEngine {
         // Kepler CE pushbuffer self-test (one-shot, torn down before return).
         if profile.id.is_kepler() {
             self.kepler_ce_selftest();
+            self.kepler_gr_selftest();
         }
         Ok(())
     }
