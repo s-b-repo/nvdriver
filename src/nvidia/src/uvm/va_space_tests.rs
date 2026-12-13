@@ -5030,13 +5030,34 @@ fn reserve_release_commit_lifecycle() {
     let (mut file, mut mock) = ready();
     let base = 0x1000_0000u64;
     let len = 0x2000u64;
-    let range = [(0usize, &base.to_le_bytes()[..]), (8usize, &len.to_le_bytes()[..])];
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_RESERVE_VA, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_REGION_DECOMMIT, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0, ADDRESS);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0, ADDRESS);
+    let range = [
+        (0usize, &base.to_le_bytes()[..]),
+        (8usize, &len.to_le_bytes()[..]),
+    ];
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_RESERVE_VA, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_REGION_DECOMMIT, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0,
+        ADDRESS
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0,
+        ADDRESS
+    );
 }
 
 #[test]
@@ -5044,21 +5065,57 @@ fn reserve_release_probe_sequence() {
     let (mut file, mut mock) = ready();
     let base = 0x1000_0000u64;
     let len = 0x2000u64;
-    let range = [(0usize, &base.to_le_bytes()[..]), (8usize, &len.to_le_bytes()[..])];
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_RESERVE_VA, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0, 0);
+    let range = [
+        (0usize, &base.to_le_bytes()[..]),
+        (8usize, &len.to_le_bytes()[..]),
+    ];
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_RESERVE_VA, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0,
+        0
+    );
     // External range + unmap in between, mirroring probe_map order.
     let exbase = 0x3000_0000u64;
-    let exrange = [(0usize, &exbase.to_le_bytes()[..]), (8usize, &len.to_le_bytes()[..])];
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_CREATE_EXTERNAL_RANGE, &exrange).0, 0);
+    let exrange = [
+        (0usize, &exbase.to_le_bytes()[..]),
+        (8usize, &len.to_le_bytes()[..]),
+    ];
+    assert_eq!(
+        call(
+            &mut file,
+            &mut mock,
+            ioctl::UVM_CREATE_EXTERNAL_RANGE,
+            &exrange
+        )
+        .0,
+        0
+    );
     let unmap = [
         (0usize, &exbase.to_le_bytes()[..]),
         (8usize, &len.to_le_bytes()[..]),
         (0x10usize, &UUID_A[..]),
     ];
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_UNMAP_EXTERNAL, &unmap).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_REGION_DECOMMIT, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0, 0);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0, ADDRESS);
-    assert_eq!(call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0, ADDRESS);
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_UNMAP_EXTERNAL, &unmap).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_REGION_DECOMMIT, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0,
+        0
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_RELEASE_VA, &range).0,
+        ADDRESS
+    );
+    assert_eq!(
+        call(&mut file, &mut mock, ioctl::UVM_REGION_COMMIT, &range).0,
+        ADDRESS
+    );
 }

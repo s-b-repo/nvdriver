@@ -1860,6 +1860,7 @@ pub mod fifo {
     /// - word0: `cgid` bits `11:0`, `TYPE_TSG` bit 13 (`0x2000`),
     ///   `scale << 14`, `timeout << 18`, `chan_nr << 26`
     /// - word1: 0
+    ///
     /// Using the Maxwell encoding below on GK208 PFIFO raises
     /// SCHED_ERROR BAD_TSG (0x20).
     pub const fn encode_runlist_tsg_kepler(
@@ -1882,6 +1883,7 @@ pub mod fifo {
     ///   bits `17:14` = `timeslice_scale`, bits `25:18` = `timeslice_timeout`,
     ///   bits `31:26` = `tsg_length`
     /// - word1: 0
+    ///
     /// (The previous layout read as length 0 on PFIFO: BAD_TSG.)
     pub const fn encode_runlist_tsg_v1(
         tsg_id: u32,
@@ -2595,7 +2597,7 @@ mod tests {
         assert_eq!(fifo::runlist_entry_size(chip::ChipId::Gp100), 8);
         assert_eq!(fifo::runlist_entry_size(chip::ChipId::Gp108), 8);
         assert_eq!(
-            fifo::encode_runlist_channel_v1(0x42, 0x7_ca7e_000, 0),
+            fifo::encode_runlist_channel_v1(0x42, 0x7ca7_e000, 0),
             [0x42, 0x0007_ca7e]
         );
         assert_eq!(fifo::encode_runlist_tsg_v1(7, 4, 3, 8), [0x1020_e007, 0]);
