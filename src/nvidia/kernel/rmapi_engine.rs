@@ -4113,6 +4113,16 @@ impl LiveEngine {
             return;
         };
         stage = 6;
+        // GR ectx bind (trial163): map golden ctx into this vaspace and
+        // point inst+0x210 at it (nouveau gk104_ectx_bind GR ptr0=0x210).
+        {
+            let ctx_bytes = self.gr_ctx_sizes[0].size.div_ceil(0x1000) * 0x1000;
+            let ectx_va = VA + 0x1_0000;
+            let _ = self.uvm_map_range(root, root, ectx_va, self.gr_ctx_vram, ctx_bytes, true);
+            self.pramin_write32(inst + 0x210, (ectx_va as u32) | 4);
+            self.pramin_write32(inst + 0x214, (ectx_va >> 32) as u32);
+            self.flush_bus();
+        }
         self.wr32(0x204, 3);
         self.wr32(0x2200, self.rd32(0x2200) | 1);
         self.wr32(0x2a04, self.rd32(0x2a04) | 0xbfff_ffff);
@@ -4733,6 +4743,45 @@ impl LiveEngine {
             self.setup_legacy_bar1(vram_bytes);
         }
         self.active = true;
+        // GK208: FECS golden save into gr_ctx_vram (trial163). Temp GR
+        // instance with ectx VA -> gr_ctx_vram, header word +0x1c = 1,
+        // then mailbox method 0x09 (fecs_golden_save).
+        if profile.id.is_kepler() && self.gr_ctx_vram != 0 {
+            self.pramin_write32(self.gr_ctx_vram + 0x1c, 1);
+            let map_bytes = main_sz.div_ceil(0x1000) * 0x1000;
+            let mut saved = false;
+            if let Some((root, _)) = self.uvm_create_vas() {
+                let gva = 0x2000_0000u64;
+                if self
+                    .uvm_map_range(root, root, gva, self.gr_ctx_vram, map_bytes, true)
+                    .is_some()
+                {
+                    if let Some(binding) = self.live_pascal_userd() {
+                        let slot = 0x42u64 * nv_rs_core::fifo::USERD_BYTES as u64;
+                        if slot + 0x200 <= binding.bytes {
+                            let userd = binding.data + slot;
+                            self.pramin_zero(userd, nv_rs_core::fifo::USERD_BYTES as u64);
+                            if let Some(inst) = self.uvm_bind_ce_channel(0x42, root, gva, 128, userd) {
+                                self.pramin_write32(inst + 0x210, (gva as u32) | 4);
+                                self.pramin_write32(inst + 0x214, (gva >> 32) as u32);
+                                self.flush_bus();
+                                let st = nv_rs_core::gpu::gr_golden::fecs_golden_save(self, inst);
+                                unsafe {
+                                    nv_rs_bringup_note(pci, 0x4c47_0b00, st.0);
+                                    nv_rs_bringup_note(pci, 0x4c47_0b01, self.rd32(0x409800));
+                                    nv_rs_bringup_note(pci, 0x4c47_0b02, self.pramin_read32(self.gr_ctx_vram));
+                                }
+                                saved = st == nv_rs_abi::NvStatus::OK;
+                                // Unbind temp channel (no runlist entry was made).
+                                self.wr32(CCSR_BASE + 8 * 0x42, 0);
+                                self.flush_bus();
+                            }
+                        }
+                    }
+                }
+            }
+            let _ = saved;
+        }
         // Kepler CE pushbuffer self-test (one-shot, torn down before return).
         if profile.id.is_kepler() {
             self.kepler_ce_selftest();
