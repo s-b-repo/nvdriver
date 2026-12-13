@@ -1313,3 +1313,30 @@ Self-test PB now `SET_OBJECT(0xa0b5)` + CE sem release + HOST sem
 `src/nvidia/src/uvm/va_space.rs` still fake-OK stubs) to drive CE
 through the production UVM path. Trial helper scripts:
 `~/gk208_trial1NN.sh` (root; insmod/probe/capture/rmmod, no unbind).
+
+### Update 2026-12-13 late (trials 154-166, commits ddfb033d..)
+
+**CE EXECUTION WORKS.** Root cause of 129-trial stall: RAMFC
+`inst+0x9c` must be `0x100` (nouveau gk104_chan_ramfc_write);
+`uvm_bind_ce_channel` never wrote it. Fixed in production builder
+(trial155). CE DtoD memcpy verified end-to-end (trial162):
+SET_OBJECT(0xa0b5) + virtual OFFSET_IN/LINE_LENGTH/LAUNCH_DMA(0x185)
++ CE semaphore release copies 4KiB pattern correctly; semaphore
+SEQ2 lands with no HOST backup. (HOST tail in PB1 blocked CE
+PBENTRY ack and GP entry #2 fetch — removed.)
+
+**UVM external mapping works** (trial165/166): CREATE_EXTERNAL_RANGE
++ MAP_EXTERNAL_ALLOCATION (video alloc) + VALIDATE all rmStatus 0
+via existing core dispatch + kernel Backend (tree PTE writes,
+legacy MMU). MEM_MAP handler now honest (0x1e before map, 0 after).
+UNMAP_EXTERNAL returns 0x26 from probe (probe omitted uuid@0x10 —
+handler itself is implemented).
+
+**GR still stalls**: golden save via FECS mailbox method 0x09 times
+out (0x65) with temp instance; GR ctx generation needs nouveau-style
+sw_nonctx pack execution into the golden buffer (gk208 packs in
+gr_gk208.c/ctxgk208.c, not yet ported). GR self-test ectx bind
+(inst+0x210 -> gr_ctx_vram) is wired and ready for a real golden.
+
+Next: RESERVE_VA/REGION_COMMIT range tracking (still fake-OK stubs),
+GR golden generation, cleanup of self-test diagnostic dumps.
