@@ -43,11 +43,11 @@
       344
     ],
     [
-      "<nv_rs_codegen_audit::shared_bar2::SharedBar2<nv_rs_codegen_audit::fault_ring::Gv100Registers<nv_rs_codegen_audit::gpu::LockedGpuRegisters>>>::build",
+      "nv_rs_codegen_audit::wpr_shadow::audit::gather",
       328
     ],
     [
-      "nv_rs_codegen_audit::wpr_shadow::audit::gather",
+      "<nv_rs_codegen_audit::shared_bar2::SharedBar2<nv_rs_codegen_audit::fault_ring::Gv100Registers<nv_rs_codegen_audit::gpu::LockedGpuRegisters>>>::build",
       328
     ],
     [
@@ -63,6 +63,10 @@
       280
     ],
     [
+      "<nv_rs_codegen_audit::fault_owner::FaultOwner<nv_rs_codegen_audit::fault_ring::Gv100Registers<nv_rs_codegen_audit::gpu::LockedGpuRegisters>>>::prepare_default",
+      264
+    ],
+    [
       "<nv_rs_core::mmu::arena_tables::Tree<nv_rs_codegen_audit::bar2_tables::LinuxPool>>::allocate_node",
       264
     ],
@@ -75,10 +79,6 @@
       232
     ],
     [
-      "<nv_rs_codegen_audit::fault_owner::FaultOwner<nv_rs_codegen_audit::fault_ring::Gv100Registers<nv_rs_codegen_audit::gpu::LockedGpuRegisters>>>::prepare_default",
-      232
-    ],
-    [
       "<nv_rs_core::mmu::arena_tables::Tree<nv_rs_codegen_audit::bar2_tables::LinuxPool>>::edit",
       232
     ],
@@ -87,11 +87,11 @@
       232
     ],
     [
-      "<nv_rs_codegen_audit::device_software::Stored>::construct::{closure#0}::{closure#1}",
+      "nv_rs_codegen_audit::native_program::populate",
       216
     ]
   ],
-  "object_sha256": "d01bee7961166d6edf7220b00967980e6793b98c4d7cdc7f60e3079b3678d30e",
+  "object_sha256": "45bf05991af83282b40f7ea9ad47b77138a103c3ed20062dba208bfafd7ef007",
   "undefined_symbols": [
     "                 U __x86_indirect_thunk_r11",
     "                 U __x86_return_thunk",

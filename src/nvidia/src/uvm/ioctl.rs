@@ -350,7 +350,7 @@ pub fn route_of(command: u32) -> Option<&'static Route> {
             // it reaches any driver, so encoded forms are the only way
             // nr 2 can arrive. Decode _IOC_NR bits [7:0] as a fallback
             // (exact matches above win, e.g. UVM_INITIALIZE 0x30000001).
-            if command > 0xff {
+            if command > 0xff && (command >> 30) != 0 {
                 ROUTES
                     .iter()
                     .chain(EXT_ROUTES.iter())

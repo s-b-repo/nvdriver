@@ -38,6 +38,12 @@ void *nv_rs_uvm_kvzalloc(size_t size);
 void nv_rs_uvm_kvfree(void *ptr);
 void *nv_rs_uvm_kvzalloc(size_t size) { return kvzalloc(size, GFP_KERNEL); }
 void nv_rs_uvm_kvfree(void *ptr) { kvfree(ptr); }
+/* Guest EDU device has no ACPI _ROM; adapter_start's GK208 path only. */
+int nv_rs_rom_acpi_read(void *pci, u32 offset, u32 bytes, void *destination, u32 *nv_status) {
+ (void)pci; (void)offset; (void)bytes; (void)destination;
+ if (nv_status) *nv_status = 0x56;
+ return -ENODEV;
+}
 extern size_t vm_rust_backing_size(void);
 extern size_t vm_rust_backing_align(void);
 extern int vm_rust_backing(struct nv_rs_pci *, void *, size_t);
