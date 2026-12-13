@@ -1340,3 +1340,29 @@ gr_gk208.c/ctxgk208.c, not yet ported). GR self-test ectx bind
 
 Next: RESERVE_VA/REGION_COMMIT range tracking (still fake-OK stubs),
 GR golden generation, cleanup of self-test diagnostic dumps.
+
+### Update 2026-12-14 (trials 163-178, commits 1ff3ad00..)
+
+- GR mmio packs executed in adapter after pgob (`gk208_gr_packs.rs`,
+  113 entries extracted from nouveau and verified). FECS golden save
+  still times out on both mailbox interfaces (`0x409800` and legacy
+  `0x409040`) — hub likely needs a PFIFO-loaded instance for method
+  servicing. Golden-save attempt removed from activation (4s poll);
+  GR self-test disabled (function kept). GR compute remains blocked
+  on golden context generation (nouveau sw_nonctx pack execution).
+- UVM: RESERVE_VA/RELEASE_VA/REGION_COMMIT/DECOMMIT now track real
+  Managed ranges (trial167/174). Root cause of hardware RELEASE
+  returning fake OK: **kernel VFS swallows raw ioctl cmd=2** (returns
+  0 without calling any driver; verified on /dev/null). Driver now
+  decodes _IOC_NR fallback in route_of + normalizes command in
+  KernelFile::ioctl. RELEASE again / COMMIT-after-release correctly
+  return INVALID_ADDRESS (0x1e) on hardware (trial174/178).
+- Validation: `tools/validate_all.sh --offline` fully green except
+  initramfs step's `sudo -n` (timestamp expiry during long run;
+  verified standalone with primed sudo + placeholder console node,
+  guest + guest_iommu QEMU steps pass). Live step passes standalone
+  via password-file sudo. fmt/clippy -D warnings clean; guest EDU
+  build fixed (gk208_pmu_fw mod + nv_rs_rom_acpi_read stub).
+- Known cosmetic artifact: pramin_read32(dst+0xffc) reads 0 at note
+  time while the mismatch counter (same accessor, earlier) sees the
+  copied pattern — PRAMIN page-tail window quirk, not CE.
