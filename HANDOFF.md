@@ -1273,3 +1273,43 @@ nouveau** (hangs/UAF; reboot to recover, user's run only).
 `/dev/nvidia-rs-rmapi-ctl`, negotiate `580.178.04`) -> capture `dmesg` ->
 `rmmod`. Rollback (user reboot): remove
 `/etc/modprobe.d/nvdriver-gk208.conf`, `depmod -a`, `update-initramfs -u`, reboot.
+
+### Update 2026-12-13 evening (trials 130-147, commits b7f268e9..8957974c)
+
+**FECS SOLVED.** Three stacked root causes, none of them the previously
+suspected "falcon wedged by prior loads" (that read was a PFIFO dump note
+misattributed as falcon status — notes `0x4c470200+` collide between the
+CE register dump and the VBIOS script dump; FECS diagnostics now use
+`0x4c470600+`):
+
+1. Extracted falcon microcode included nouveau header *comment-address
+   tokens* as code/data words (whole image shifted) and was GK104 fuc3,
+   not GK208 fuc5. Regenerated `gk208_fecs_fw.rs` from compiled nouveau
+   headers (C-truth verified): hub 640+193, gpc 384+27 words.
+2. PMU falcon never booted. Added `gk208_pmu_fw.rs` (nouveau embedded
+   GK208 PMU fuc5, code 704 / data 896) and exact nouveau boot:
+   gf100_pmu_enabled/reset (PMC bit13 toggle) + gt215_pmu_init
+   (load, start, ring configs at `0x10a4d0`/`0x10a4dc`, `0x10a010=0xe0`).
+3. GR power domain never powered (all `0x400xxx` regs read `badf1002`,
+   hub polled FE status forever). Added exact `gk110_pmu_pgob`
+   sequence (PMC bit12 clear, bit27 set, PMU `0x10a78c` toggles,
+   16 magic writes to `0x20520-0x20530` polling bit31, bit27 clear,
+   bit12 set) after PMU boot, as in nouveau gf100_gr_oneinit.
+
+Live evidence (trial139/140, cold boot + every repeat open):
+`0x409800=0x80000000` hub ready, size `0x13800` from `0x409804`
+(note `0x4c470004`), GPCCS CTRL `0x20` (hub started GPCs), probe
+all-pass. Hub size cached across opens in one load (`GK208_HUB_SIZE`).
+
+**CE stall unchanged** (trials 141-147): instance RAMFC matches
+nouveau GK104 field-for-field, PDB v1 sane, runlist consumed
+(CCSR `0x1a040003` ON_PBDMA_CTX_RELOAD), PBDMA1 fetches GP+PB and
+consumes SET_OBJECT, then PBENTRY latches; PFIFO engn status CE0
+slot (`0x2660`) stays 0, semaphore never lands. FECS/GR/PMU being
+alive did not move it — the gate is PBDMA->CE0 ctx-load ack.
+Self-test PB now `SET_OBJECT(0xa0b5)` + CE sem release + HOST sem
+(trial145). Next: verify GP VA PTE walk + PFIFO fault block
+(`0x2520+`) at stall; consider UVM MEM_MAP wiring (handlers in
+`src/nvidia/src/uvm/va_space.rs` still fake-OK stubs) to drive CE
+through the production UVM path. Trial helper scripts:
+`~/gk208_trial1NN.sh` (root; insmod/probe/capture/rmmod, no unbind).
