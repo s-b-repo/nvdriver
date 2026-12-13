@@ -4322,14 +4322,9 @@ impl LiveEngine {
         for (i, w) in pb_words.iter().enumerate() {
             self.pramin_write32(pb + (i as u64) * 4, *w);
         }
-        let host_pb = pb + pb_len * 4;
-        self.pramin_write32(host_pb, ce::method_inc(0, 0x5c, 5));
-        self.pramin_write32(host_pb + 4, sem_va as u32);
-        self.pramin_write32(host_pb + 8, (sem_va >> 32) as u32);
-        self.pramin_write32(host_pb + 12, SEQ);
-        self.pramin_write32(host_pb + 16, 0);
-        self.pramin_write32(host_pb + 20, 0x0110_0001); // HOST_SEM_RELEASE_WFI_64BIT
-        let gp = ce::encode_gpfifo_entry(VA + 0x1000, (pb_len as u32) + 6);
+        // No HOST backup in PB1 (trial161): CE semaphore alone must land
+        // to prove CE0 executes CE methods.
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, pb_len as u32);
         self.pramin_write32(ring, gp[0]);
         self.pramin_write32(ring + 4, gp[1]);
         self.flush_bus();
@@ -4392,6 +4387,125 @@ impl LiveEngine {
             self.wr32(0x2a00, 1 << 4);
             let _ = self.uvm_submit_ce_runlist(4, &[(TSG as u16, CHID as u16, inst, userd)]);
             ring_doorbell(self);
+        }
+        // Phase 2 (trials156-158): real CE DtoD memcpy via GP entry #2.
+        // Virtual-addressed form (core uvm pushbuffer shape): OFFSET_IN
+        // inc4 (src hi/lo, dst hi/lo), LINE_LENGTH_IN, LAUNCH_DMA
+        // memcopy-pipelined, then CE semaphore release.
+        let mut memcpy_stage = 0u32;
+        if won {
+            const SEQ2: u32 = 0x4b45_5032;
+            if let (Some(src), Some(dst)) = (self.alloc_vram(0x1000, 0x1000), self.alloc_vram(0x1000, 0x1000)) {
+                for i in 0..256u64 {
+                    self.pramin_write32(src + i * 4, 0xc0ff_ee00 | (i as u32));
+                }
+                self.pramin_zero(dst, 0x1000);
+                let src_va = VA + 0x3000;
+                let dst_va = VA + 0x4000;
+                let mapped_src = self.uvm_map_range(root, root, src_va, src, 0x1000, true).is_some();
+                let mapped_dst = self.uvm_map_range(root, root, dst_va, dst, 0x1000, true).is_some();
+                let pb2 = ring + 0x1800;
+                self.pramin_zero(pb2, 0x200);
+                // MaybeUninit buffer: encoder writes before we read; a
+                // zero-initialized array would emit a banned memset call.
+                let mut words_uninit = core::mem::MaybeUninit::<[u32; 32]>::uninit();
+                let words = unsafe { &mut *words_uninit.as_mut_ptr() };
+                let mut nwords = 0usize;
+                let mut push = |words: &mut [u32], w: u32| {
+                    words[nwords] = w;
+                    nwords += 1;
+                };
+                push(words, ce::method_inc(4, 0x400, 4));
+                push(words, (src_va >> 32) as u32);
+                push(words, src_va as u32);
+                push(words, (dst_va >> 32) as u32);
+                push(words, dst_va as u32);
+                push(words, ce::method_inc(4, 0x418, 1));
+                push(words, 0x1000);
+                push(words, ce::method_inc(4, 0x300, 1));
+                push(words, 0x0000_0185);
+                push(words, ce::method_inc(4, 0x240, 3));
+                push(words, ((sem_va >> 32) as u32) & 0x1_ffff);
+                push(words, sem_va as u32);
+                push(words, SEQ2);
+                push(words, ce::method_inc(4, 0x300, 1));
+                push(words, 0x0000_000c);
+                // No HOST backup (trial162): CE semaphore alone signals
+                // completion, as in PB1.
+                if mapped_src && mapped_dst {
+                    for i in 0..nwords {
+                        self.pramin_write32(pb2 + (i as u64) * 4, words[i]);
+                    }
+                    let gp2 = ce::encode_gpfifo_entry(VA + 0x1800, nwords as u32);
+                    self.pramin_write32(ring + 8, gp2[0]);
+                    self.pramin_write32(ring + 12, gp2[1]);
+                    self.flush_bus();
+                    // Doorbell GP_PUT=2: preset memory back to 1 first so
+                    // the BAR1 write is a real 1->2 transition (trial160).
+                    self.pramin_write32(userd + 0x8c, 1);
+                    self.flush_bus();
+                    {
+                        let va = 0x20_0000u64 + slot;
+                        let off = va & !0xfff;
+                        if unsafe { nv_rs_pci_bar1_map(self.pci, off, 0x1000) } == 0 {
+                            let rel = (va & 0xfff) + 0x8c;
+                            let _ = unsafe { nv_rs_pci_bar1_write32(self.pci, rel, 2u32) };
+                            unsafe { nv_rs_pci_bar1_unmap(self.pci) };
+                        }
+                    }
+                    self.flush_bus();
+                    let mut done = false;
+                    for i in 0..60_000u32 {
+                        if self.pramin_read32(ring + 0x2000) == SEQ2 {
+                            done = true;
+                            break;
+                        }
+                        if i % 1000 == 999 {
+                            unsafe { nv_rs_os_busy_us(1000) };
+                        }
+                        if i == 20_000 || i == 40_000 {
+                            // Retry doorbell + preempt (trial160).
+                            self.wr32(0x2634, CHID);
+                            let va = 0x20_0000u64 + slot;
+                            let off = va & !0xfff;
+                            if unsafe { nv_rs_pci_bar1_map(self.pci, off, 0x1000) } == 0 {
+                                let rel = (va & 0xfff) + 0x8c;
+                                let _ = unsafe { nv_rs_pci_bar1_write32(self.pci, rel, 2u32) };
+                                unsafe { nv_rs_pci_bar1_unmap(self.pci) };
+                            }
+                            self.flush_bus();
+                        }
+                    }
+                    let mut mismatches = 0u32;
+                    if done {
+                        for i in 0..256u64 {
+                            if self.pramin_read32(dst + i * 4) != (0xc0ff_ee00 | (i as u32)) {
+                                mismatches += 1;
+                            }
+                        }
+                    }
+                    memcpy_stage = if done && mismatches == 0 { 10 } else { 9 };
+                    unsafe {
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a20, self.pramin_read32(ring + 0x2000));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a21, memcpy_stage);
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a22, self.pramin_read32(dst));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a23, self.pramin_read32(dst + 0xffc));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a2d, self.pramin_read32(dst + 4));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a2e, self.pramin_read32(dst + 0x100));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a2f, self.pramin_read32(src + 0xffc));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a24, mismatches);
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a25, src as u32);
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a26, dst as u32);
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a27, self.rd32(0x104908));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a28, self.rd32(0x104f14));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a29, self.rd32(0x2100));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a2a, self.pramin_read32(userd + 0x88));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a2b, self.rd32(0x42114));
+                        nv_rs_bringup_note(self.pci, 0x4c47_0a2c, self.rd32(0x42118));
+                    }
+                }
+            }
+            let _ = memcpy_stage;
         }
         stage = if won { 10 } else { 9 };
         unsafe {
