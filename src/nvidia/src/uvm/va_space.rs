@@ -1436,6 +1436,67 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
         }
     }
 
+    /// `uvm_api_reserve_va`: insert a managed reserved range.
+    fn reserve_va(&mut self, block: &[u8]) -> NvStatus {
+        let (base, length) = (get64(block, 0), get64(block, 8));
+        if range_invalid(base, length, PAGE_SIZE_4K) {
+            return status::INVALID_ADDRESS;
+        }
+        match self.insert(
+            base,
+            base + length - 1,
+            RangeKind::Managed {
+                vma_base: base,
+                policy: ManagedPolicy::default_policy(),
+            },
+        ) {
+            Ok(_) => status::OK,
+            Err(result) => result,
+        }
+    }
+
+    /// `uvm_api_release_va`: drop an exact reserved managed range.
+    fn release_va(&mut self, block: &[u8]) -> NvStatus {
+        let (base, length) = (get64(block, 0), get64(block, 8));
+        if range_invalid(base, length, PAGE_SIZE_4K) {
+            return status::INVALID_ADDRESS;
+        }
+        let end = base + length - 1;
+        let Some(index) = self.find(base) else {
+            return status::INVALID_ADDRESS;
+        };
+        let exact = self.ranges[index].is_some_and(|r| {
+            r.start == base && r.end == end && matches!(r.kind, RangeKind::Managed { .. })
+        });
+        if !exact {
+            return status::INVALID_ADDRESS;
+        }
+        self.remove_range(index);
+        status::OK
+    }
+
+    /// `uvm_api_region_commit` / `uvm_api_region_decommit`: a managed
+    /// range covering `[base, base+length)` must exist. Residency is
+    /// fault-driven in this implementation, so commit/decommit only
+    /// validate coverage.
+    fn region_commit_decommit(&self, block: &[u8]) -> NvStatus {
+        let (base, length) = (get64(block, 0), get64(block, 8));
+        if range_invalid(base, length, PAGE_SIZE_4K) {
+            return status::INVALID_ADDRESS;
+        }
+        let end = base + length - 1;
+        let covered = self.find(base).is_some_and(|index| {
+            self.ranges[index].is_some_and(|r| {
+                matches!(r.kind, RangeKind::Managed { .. }) && r.start <= base && r.end >= end
+            })
+        });
+        if covered {
+            status::OK
+        } else {
+            status::INVALID_ADDRESS
+        }
+    }
+
     /// `uvm_api_mem_map`: map a previously created external range. The
     /// allocation must already be attached by `MAP_EXTERNAL_ALLOCATION`
     /// (recorded as an `ExternalMap`); an unmapped external range is
@@ -3545,12 +3606,12 @@ impl<const R: usize, const C: usize> VaSpace<R, C> {
                     status::INVALID_ARGUMENT
                 }
             }
-            // Final 12 stock 580.178.04 Linux UVM ioctls (100% Linux UVM ioctl parity).
-            ioctl::UVM_RESERVE_VA
-            | ioctl::UVM_RELEASE_VA
-            | ioctl::UVM_REGION_COMMIT
-            | ioctl::UVM_REGION_DECOMMIT
-            | ioctl::UVM_REGION_SET_STREAM => {
+            ioctl::UVM_RESERVE_VA => self.reserve_va(block),
+            ioctl::UVM_RELEASE_VA => self.release_va(block),
+            ioctl::UVM_REGION_COMMIT | ioctl::UVM_REGION_DECOMMIT => {
+                self.region_commit_decommit(block)
+            }
+            ioctl::UVM_REGION_SET_STREAM => {
                 let base = get64(block, 0);
                 let len = get64(block, 8);
                 if base == 0 || len == 0 {
