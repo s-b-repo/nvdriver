@@ -3058,6 +3058,18 @@ impl LiveEngine {
             }
         }
         unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0720, self.pramin_read32(inst + 0x30));
+            nv_rs_bringup_note(self.pci, 0x4c47_0721, self.pramin_read32(inst + 0x94));
+            nv_rs_bringup_note(self.pci, 0x4c47_0722, self.pramin_read32(inst + 0xac));
+            nv_rs_bringup_note(self.pci, 0x4c47_0723, self.pramin_read32(inst + 0x30 + 0x88));
+            nv_rs_bringup_note(self.pci, 0x4c47_0724, self.pramin_read32(inst + 0xf4));
+            nv_rs_bringup_note(self.pci, 0x4c47_0725, self.pramin_read32(inst + 0xf8));
+            nv_rs_bringup_note(self.pci, 0x4c47_0726, self.pramin_read32(inst + 0xfc));
+            nv_rs_bringup_note(self.pci, 0x4c47_0727, self.pramin_read32(inst + 0x9c));
+            nv_rs_bringup_note(self.pci, 0x4c47_0728, self.pramin_read32(inst + 0x84));
+            nv_rs_bringup_note(self.pci, 0x4c47_0729, self.pramin_read32(inst + 0xe4));
+            nv_rs_bringup_note(self.pci, 0x4c47_072a, self.pramin_read32(inst + 0x48));
+            nv_rs_bringup_note(self.pci, 0x4c47_072b, self.pramin_read32(inst + 0x4c));
             nv_rs_bringup_note(self.pci, 0x4c47_0700, self.pramin_read32(inst + 0x210));
             nv_rs_bringup_note(self.pci, 0x4c47_0701, root as u32);
             nv_rs_bringup_note(self.pci, 0x4c47_0702, clone as u32);
