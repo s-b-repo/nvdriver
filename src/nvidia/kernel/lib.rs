@@ -60,6 +60,8 @@ mod gpu_registry;
 mod gk208_csdata;
 mod gk208_fecs_fw;
 mod gk208_gr_packs;
+mod gk208_ctx_values;
+mod gk208_grctx_packs;
 mod gk208_pmu_fw;
 mod gr_bringup;
 mod gsp_bringup;

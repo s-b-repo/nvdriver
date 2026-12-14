@@ -4116,10 +4116,15 @@ impl LiveEngine {
         stage = 6;
         // GR ectx bind (trial163): map golden ctx into this vaspace and
         // point inst+0x210 at it (nouveau gk104_ectx_bind GR ptr0=0x210).
+        // Empty mmio patch page at VA+0x20000 (header count=0).
         {
             let ctx_bytes = self.gr_ctx_sizes[0].size.div_ceil(0x1000) * 0x1000;
             let ectx_va = VA + 0x1_0000;
             let _ = self.uvm_map_range(root, root, ectx_va, self.gr_ctx_vram, ctx_bytes, true);
+            if let Some(mmio_page) = self.alloc_vram(0x1000, 0x1000) {
+                self.pramin_zero(mmio_page, 0x1000);
+                let _ = self.uvm_map_range(root, root, VA + 0x2_0000, mmio_page, 0x1000, true);
+            }
             self.pramin_write32(inst + 0x210, (ectx_va as u32) | 4);
             self.pramin_write32(inst + 0x214, (ectx_va >> 32) as u32);
             self.flush_bus();
@@ -4609,15 +4614,37 @@ impl LiveEngine {
             self.setup_legacy_bar1(vram_bytes);
         }
         self.active = true;
+        // GK208 golden buffer host generation (trial194): ctx object
+        // header {pair_count=0, mmio_va>>8=0} + csdata-ordered register
+        // values from grctx packs at +0x08. No FECS save involved.
+        if profile.id.is_kepler() && self.gr_ctx_vram != 0 {
+            self.pramin_write32(self.gr_ctx_vram, 0);
+            // mmio buffer VA in GR self-test vaspace is VA+0x20000.
+            self.pramin_write32(self.gr_ctx_vram + 4, ((0x1_0000_0000u64 + 0x2_0000) >> 8) as u32);
+            let mut off = 8u64;
+            for &(_addr, count, _pitch, data) in &crate::gk208_ctx_values::GK208_CTX_VALUES {
+                let mut left = count;
+                while left > 0 {
+                    self.pramin_write32(self.gr_ctx_vram + off, data);
+                    off += 4;
+                    left -= 1;
+                }
+            }
+            self.flush_bus();
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0b00, off as u32);
+                nv_rs_bringup_note(pci, 0x4c47_0b01, self.pramin_read32(self.gr_ctx_vram + 8));
+                nv_rs_bringup_note(pci, 0x4c47_0b02, self.pramin_read32(self.gr_ctx_vram + 0x100));
+            }
+        }
         // Kepler CE pushbuffer self-test (one-shot, torn down before return).
         if profile.id.is_kepler() {
             if self.gr_ctx_vram != 0 {
                 self.pramin_write32(self.gr_ctx_vram + 0x1c, 1);
             }
             self.kepler_ce_selftest();
-            // GR self-test disabled again (trial182/183): still stalls
-            // at GR ctx-load without a generated golden buffer, and its
-            // teardown can transiently break the next load's CE map.
+            // GR self-test disabled: FECS/GPCCS internal handshake for
+            // ctx load still blocks (trials 182-195); function kept.
         }
         Ok(())
     }

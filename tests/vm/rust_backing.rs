@@ -31,6 +31,10 @@ mod gk208_csdata;
 mod gk208_fecs_fw;
 #[path = "../../src/nvidia/kernel/gk208_gr_packs.rs"]
 mod gk208_gr_packs;
+#[path = "../../src/nvidia/kernel/gk208_ctx_values.rs"]
+mod gk208_ctx_values;
+#[path = "../../src/nvidia/kernel/gk208_grctx_packs.rs"]
+mod gk208_grctx_packs;
 #[path = "../../src/nvidia/kernel/gk208_pmu_fw.rs"]
 mod gk208_pmu_fw;
 #[path = "../../src/nvidia/kernel/gr_bringup.rs"]
