@@ -4310,19 +4310,16 @@ impl LiveEngine {
         stage = 7;
         let pb = ring + 0x1000;
         let sem_va = VA + 0x2000;
-        // Trial199: SET_OBJECT(KEPLER_B 0xa097) on subc0 first (as CE
-        // selftest does with 0xa0b5), then the existing sem sequence.
-        // Trial198 proved hub ctx load completes with the manual
-        // NEW_CTX doorbell; PB execution never lands the sem.
-        self.pramin_write32(pb, ce::method_inc(0, 0, 1));
-        self.pramin_write32(pb + 4, 0xa097);
-        self.pramin_write32(pb + 8, ce::method_inc(0, 0x5c, 5));
-        self.pramin_write32(pb + 12, sem_va as u32);
-        self.pramin_write32(pb + 16, (sem_va >> 32) as u32);
-        self.pramin_write32(pb + 20, SEQ);
-        self.pramin_write32(pb + 24, 0);
-        self.pramin_write32(pb + 28, 0x0110_0001);
-        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 8);
+        // Trial202: HOST sem only on subc0 (no SET_OBJECT — trial199's
+        // SET_OBJECT(0xa097) rebinds subc0 to the 3D class, so the
+        // HOST_SEM methods at 0x5c would go to 3D, not the host class).
+        self.pramin_write32(pb, ce::method_inc(0, 0x5c, 5));
+        self.pramin_write32(pb + 4, sem_va as u32);
+        self.pramin_write32(pb + 8, (sem_va >> 32) as u32);
+        self.pramin_write32(pb + 12, SEQ);
+        self.pramin_write32(pb + 16, 0);
+        self.pramin_write32(pb + 20, 0x0110_0001);
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 6);
         self.pramin_write32(ring, gp[0]);
         self.pramin_write32(ring + 4, gp[1]);
         self.flush_bus();
@@ -4399,6 +4396,8 @@ impl LiveEngine {
             nv_rs_bringup_note(self.pci, 0x4c47_069d, self.rd32(0x2740));
             nv_rs_bringup_note(self.pci, 0x4c47_069e, self.rd32(0x2790));
             nv_rs_bringup_note(self.pci, 0x4c47_069f, self.rd32(0x263c));
+            nv_rs_bringup_note(self.pci, 0x4c47_06a0, self.rd32(0x409b08));
+            nv_rs_bringup_note(self.pci, 0x4c47_06a1, self.rd32(0x409b0c));
         }
         unsafe {
             nv_rs_bringup_note(self.pci, 0x4c47_0a00, self.pramin_read32(ring + 0x2000));
