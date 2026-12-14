@@ -5015,6 +5015,126 @@ impl LiveEngine {
         self.flush_bus();
     }
 
+    /// GK208 display tier-2 trial231 (nouveau `gf119_disp_init` +
+    /// `nv50_disp_oneinit` enumeration, torvalds/linux master):
+    /// read HW head/DAC/SOR masks, copy caps regs to the EVO shadow
+    /// caps area, steal display from VBIOS when pending, allocate
+    /// the 64 KiB EVO inst block (RAMHT at +0, zeroed) and point
+    /// `0x610010` at it, enable supervisor interrupts, disable
+    /// underflow reporting. No SOR power/proto, no channels yet —
+    /// those are trials 232+ (core DMAC). Notes 0x4c470500+.
+    #[inline(never)]
+    fn gk208_disp_init_probe(&mut self) {
+        let pci = self.pci;
+        let note = |code: u32, value: u32| unsafe {
+            nv_rs_bringup_note(pci, code, value);
+        };
+        let pmask = self.rd32(0x612004);
+        let head_mask = pmask & 0xf;
+        note(0x4c47_0500, pmask);
+        note(0x4c47_0501, self.rd32(0x22448));
+        note(0x4c47_0502, self.rd32(0x6100ac));
+        note(0x4c47_0503, self.rd32(0x610088));
+        note(0x4c47_0504, self.rd32(0x6194e8));
+        note(0x4c47_051a, self.rd32(0x000004));
+        note(0x4c47_051b, self.rd32(0x000204));
+        note(0x4c47_051c, self.rd32(0x1000f0));
+        // Trial232: PDISP engine power-cycle attempt via PMC bit30
+        // (bit30 = PDISPLAY, rnndb nv_pmc_enable). If the block is
+        // merely clock-gated, clear→set should revive reads.
+        if let Ok(old) = self.pci_read32_checked(0x000200) {
+            self.wr32(0x000200, old & !0x4000_0000);
+            unsafe { nv_rs_os_busy_us(50_000) };
+            note(0x4c47_051d, self.rd32(0x000200));
+            self.wr32(0x000200, old);
+            unsafe { nv_rs_os_busy_us(50_000) };
+            note(0x4c47_051e, self.rd32(0x000200));
+        }
+        let mut cycle_poll = 0u32;
+        let mut cycle_val = self.rd32(0x610088);
+        while cycle_poll < 2000 {
+            cycle_val = self.rd32(0x610088);
+            if cycle_val != 0xbadf_1301 && cycle_val != u32::MAX {
+                break;
+            }
+            cycle_poll += 1;
+            unsafe { nv_rs_os_busy_us(1000) };
+        }
+        note(0x4c47_051f, cycle_poll);
+        note(0x4c47_0525, cycle_val);
+        note(0x4c47_0522, self.rd32(0x6101b4));
+        note(0x4c47_0523, self.rd32(0x6101c0));
+        note(0x4c47_0524, self.rd32(0x6301c4));
+        // CRTC caps copy per head present in mask.
+        for head in 0..4u64 {
+            if head_mask & (1 << head) == 0 {
+                continue;
+            }
+            let hoff = head * 0x800;
+            self.wr32(0x6101b4 + hoff, self.rd32(0x616104 + hoff));
+            self.wr32(0x6101b8 + hoff, self.rd32(0x616108 + hoff));
+            self.wr32(0x6101bc + hoff, self.rd32(0x61610c + hoff));
+        }
+        // DAC caps (nr=4) and SOR caps (nr=8) copies, nouveau loops.
+        for i in 0..4u64 {
+            self.wr32(0x6101c0 + i * 0x800, self.rd32(0x61a000 + i * 0x800));
+        }
+        for i in 0..8u64 {
+            self.wr32(0x6301c4 + i * 0x800, self.rd32(0x61c000 + i * 0x800));
+        }
+        note(0x4c47_0510, self.rd32(0x6101b4));
+        note(0x4c47_0511, self.rd32(0x6101c0));
+        note(0x4c47_0512, self.rd32(0x6301c4));
+        // Steal display from VBIOS (only when supervisor bit8 set).
+        let mut steal_poll = 0u32;
+        let mut steal_state = 2u32; // 2 = not pending, 1 = ok, 0 = timeout
+        if self.rd32(0x6100ac) & 0x100 != 0 {
+            self.wr32(0x6100ac, 0x100);
+            let v = self.rd32(0x6194e8);
+            self.wr32(0x6194e8, v & !1);
+            steal_state = 0;
+            while steal_poll < 2000 {
+                if self.rd32(0x6194e8) & 2 != 0 {
+                    steal_state = 1;
+                    break;
+                }
+                steal_poll += 1;
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+        }
+        note(0x4c47_0513, steal_poll);
+        note(
+            0x4c47_0514,
+            steal_state | (self.rd32(0x6194e8) << 8),
+        );
+        // EVO inst block: 64 KiB VRAM, RAMHT (0x1000) at +0, zeroed.
+        let Some(inst) = self.alloc_vram(0x10000, 0x10000) else {
+            note(0x4c47_0515, 0xffff_ffff);
+            return;
+        };
+        self.pramin_zero(inst, 0x10000);
+        self.flush_bus();
+        self.wr32(0x610010, ((inst >> 8) as u32) | 9);
+        note(0x4c47_0515, inst as u32);
+        note(0x4c47_0516, (inst >> 32) as u32);
+        note(0x4c47_0517, self.rd32(0x610010));
+        // Supervisor interrupts only; chan uevent/error disabled.
+        self.wr32(0x610090, 0);
+        self.wr32(0x6100a0, 0);
+        self.wr32(0x6100b0, 0x307);
+        // Underflow reporting off per head (gk104 boards workaround).
+        for head in 0..4u64 {
+            if head_mask & (1 << head) == 0 {
+                continue;
+            }
+            let addr = 0x616308 + head * 0x800;
+            let v = self.rd32(addr);
+            self.wr32(addr, (v & !0x111) | 0x10);
+        }
+        note(0x4c47_0518, self.rd32(0x6100b0));
+        note(0x4c47_0519, self.rd32(0x6100ac));
+    }
+
     pub fn activate_legacy(
         &mut self,
         gpu_id: u32,
@@ -5205,10 +5325,18 @@ impl LiveEngine {
             if self.gr_ctx_vram != 0 {
                 self.pramin_write32(self.gr_ctx_vram + 0x1c, 1);
             }
+            // Display tier-2 trial232: pristine PDISP read before any
+            // self-test touches the GPU (distinguishes a pre-existing
+            // gate from a side effect of CE/GR bring-up).
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0526, self.rd32(0x610088)) };
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0527, self.rd32(0x612004)) };
+            unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0528, self.rd32(0x000200)) };
             self.kepler_ce_selftest();
             // GR self-test re-enabled (trial196): Phase A nouveau generate
             // bind+save diagnostic, then the PFIFO GR runlist submit.
             self.kepler_gr_selftest();
+            // Display tier-2 trial231: EVO init readbacks + caps/steal/inst.
+            self.gk208_disp_init_probe();
         }
         Ok(())
     }

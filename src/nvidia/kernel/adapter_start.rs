@@ -1811,7 +1811,9 @@ const NOTE_KEPLER_ROM_STATUS: u32 = 0x4c47_0060;
 /// lookup failed, 2 offset 0, 3 bounds, 5 bad signature, 6 entry size
 /// != 8, otherwise the raw `parse_header` NvStatus), +8 packed
 /// `(output_count | distinct_connectors << 8)`, +9 connector-table
-/// pointer, per output i at +0x10+3i (raw path, raw caps, raw connector
+/// pointer, +0xa raw word at DCB+24 (hdr tail), +0xb raw connector
+/// header word at the connector pointer (0xffffffff if none), per
+/// output i at +0x10+3i (raw path, raw caps, raw connector
 /// word or 0xffffffff), connector table raws at +0x40+i.
 const NOTE_KEPLER_DCB: u32 = 0x4c47_0400;
 
@@ -1872,6 +1874,11 @@ fn log_kepler_dcb(pci_tok: *mut core::ffi::c_void, data: &[u8]) {
     }
     let conn_ptr = u32::from_le_bytes([hdr[36], hdr[37], hdr[38], hdr[39]]) as usize;
     note(NOTE_KEPLER_DCB + 9, conn_ptr as u32);
+    note(NOTE_KEPLER_DCB + 0x0a, rd(base + 24));
+    note(
+        NOTE_KEPLER_DCB + 0x0b,
+        if conn_ptr != 0 { rd(conn_ptr) } else { 0xffff_ffff },
+    );
     // Connector table (nouveau conn.c shape): version, hdr_size,
     // count, entry_size=4; raw words logged at +0x40+i.
     let mut conn_start: usize = 0;
@@ -1927,6 +1934,189 @@ fn log_kepler_dcb(pci_tok: *mut core::ffi::c_void, data: &[u8]) {
         NOTE_KEPLER_DCB + 8,
         outputs | (u32::from(seen_conn.count_ones()) << 8),
     );
+}
+
+/// GK208 display-domain script survey (trial233): static walk of the
+/// BIT init scripts (no register access) recording, per script, the
+/// opcode count and whether any register operand lands in the
+/// PDISP range `0x600000..=0x640000`. Answers offline whether this
+/// VBIOS ever programs the display engine.
+/// Notes `0x4c470620` script table offset, `0x4c470621+i` per-script
+/// packed `(opcode_count | display_writes << 12 | abort << 24)`,
+/// `0x4c470630+i` first display-range registers seen.
+#[inline(never)]
+fn log_kepler_rom_disp(pci_tok: *mut core::ffi::c_void, data: &[u8]) {
+    let note = |code: u32, value: u32| unsafe { nv_rs_bringup_note(pci_tok, code, value) };
+    let rd8 = |o: usize| -> u32 { data.get(o).copied().unwrap_or(0) as u32 };
+    let rd16 = |o: usize| -> u32 {
+        u16::from_le_bytes([*data.get(o).unwrap_or(&0), *data.get(o + 1).unwrap_or(&0)]) as u32
+    };
+    let rd32 = |o: usize| -> u32 {
+        match data.get(o..o + 4) {
+            Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            None => 0,
+        }
+    };
+    let Ok(bit) = nv_rs_core::gpu::rom_bit::locate(data, 0) else {
+        note(0x4c47_0620, 0xffff_ffff);
+        return;
+    };
+    if bit.offset == 0 {
+        note(0x4c47_0620, 0xffff_fffe);
+        return;
+    }
+    use nv_rs_core::gpu::rom_bit::BitTokenId;
+    let init = match nv_rs_core::gpu::rom_bit::find_bit_token(data, bit.offset, BitTokenId::Init) {
+        Ok(Some(t)) => t,
+        _ => {
+            note(0x4c47_0620, 0xffff_fffd);
+            return;
+        }
+    };
+    note(0x4c47_0620, init.data_ptr);
+    let table = init.data_ptr as usize;
+    let mut seen = [0u32; 8];
+    let mut seen_n = 0usize;
+    let range_hit = |reg: u32| (0x600000..=0x640000).contains(&reg) && reg >= 0x600000;
+    for s in 0..6u32 {
+        let start = rd16(table + 4 * s as usize) as usize;
+        if start == 0 || start + 4 > data.len() {
+            continue;
+        }
+        let mut off = start;
+        let mut count = 0u32;
+        let mut disp_writes = 0u32;
+        let mut abort = 0u32;
+        let mut guard = 0u32;
+        while guard < 4096 {
+            guard += 1;
+            let op = rd8(off);
+            let range_hit = |reg: u32| {
+                (0x600000..=0x640000).contains(&reg) && reg >= 0x600000
+            };
+            // Static length walker (mirrors vbios_exec's arms; never
+            // touches hardware). Jumps are followed linearly.
+            let next: Option<usize> = match op {
+                0x71 | 0x36 | 0x92 | 0xaa => Some(off + if op == 0xaa { 4 } else { 1 }),
+                0x8c | 0x8d | 0x8e | 0x63 => Some(off + 1),
+                0x33 => {
+                    // REPEAT count: skip body once (static count only).
+                    Some(off + 2)
+                }
+                0x38 => Some(off + 1),
+                0x72 => Some(off + 1),
+                0x7a => {
+                    if range_hit(rd32(off + 1)) {
+                        disp_writes += 1;
+                        if seen_n < seen.len() {
+                            seen[seen_n] = rd32(off + 1);
+                            seen_n += 1;
+                        }
+                    }
+                    Some(off + 9)
+                }
+                0x77 => {
+                    if range_hit(rd32(off + 1)) {
+                        disp_writes += 1;
+                    }
+                    Some(off + 7)
+                }
+                0x6e => {
+                    if range_hit(rd32(off + 1)) {
+                        disp_writes += 1;
+                    }
+                    Some(off + 13)
+                }
+                0x47 | 0x48 => {
+                    if range_hit(rd32(off + 1)) {
+                        disp_writes += 1;
+                    }
+                    Some(off + 9)
+                }
+                0x58 => {
+                    let cnt = rd8(off + 5) as usize;
+                    if range_hit(rd32(off + 1)) {
+                        disp_writes += 1;
+                    }
+                    Some(off + 6 + cnt * 4)
+                }
+                0x91 => {
+                    let cnt = rd8(off + 5) as usize;
+                    if range_hit(rd32(off + 1)) {
+                        disp_writes += 1;
+                    }
+                    Some(off + 6 + cnt * 4)
+                }
+                0x96 => {
+                    if range_hit(rd32(off + 8)) {
+                        disp_writes += 1;
+                    }
+                    Some(off + 17)
+                }
+                0x6b => Some(off + 2),
+                0x5b => Some(off + 3),
+                0x5c => Some(rd16(off + 1) as usize),
+                0x79 => Some(off + 7),
+                0x4b => Some(off + 9),
+                0x59 => Some(off + 7),
+                0x87 => {
+                    let cnt = rd8(off + 5) as usize;
+                    Some(off + 2 + cnt * 4)
+                }
+                0x32 => {
+                    let cnt = rd8(off + 6) as usize;
+                    Some(off + 11 + cnt * 4)
+                }
+                0x34 => {
+                    let cnt = rd8(off + 7) as usize;
+                    Some(off + 12 + cnt * 2)
+                }
+                0x4a => {
+                    let cnt = rd8(off + 6) as usize;
+                    Some(off + 11 + cnt * 4)
+                }
+                0x51 => Some(off + 5 + rd8(off + 4) as usize),
+                0x52 => Some(off + 4),
+                0x53 => Some(off + 3),
+                0x54 => Some(off + 2 + rd8(off + 1) as usize * 2),
+                0x62 | 0x69 => Some(off + 5),
+                0x78 => Some(off + 6),
+                0x3b | 0x3c | 0x39 => Some(off + 2),
+                0x37 => Some(off + 11),
+                0x4c => Some(off + 4 + rd8(off + 3) as usize * 3),
+                0x4d => Some(off + 4 + rd8(off + 3) as usize * 2),
+                0x4e => Some(off + 4 + rd8(off + 3) as usize),
+                0x5e => Some(off + 6),
+                0x4f => Some(off + 5),
+                0x50 => Some(off + 3 + rd8(off + 2) as usize * 2),
+                _ => {
+                    abort = op;
+                    break;
+                }
+            };
+            match next {
+                Some(n) if n > off && n + 4 <= data.len() => {
+                    off = n;
+                    count += 1;
+                }
+                Some(n) if n != off && n + 2 <= data.len() => {
+                    off = n;
+                    count += 1;
+                }
+                _ => break,
+            }
+        }
+        note(
+            0x4c47_0621 + s,
+            count | (disp_writes << 12) | (abort << 24),
+        );
+        let _ = range_hit;
+    }
+    for (i, &v) in seen.iter().enumerate() {
+        if v != 0 {
+            note(0x4c47_0630 + i as u32, v);
+        }
+    }
 }
 
 /// VBIOS init-script interpreter subset (nouveau `bios/init.c` semantics) for
@@ -4133,6 +4323,9 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
                                     // enumeration (notes 0x4c470400+),
                                     // independent of BIT success below.
                                     log_kepler_dcb(pci_tok, data);
+                                    // Trial233: static survey of the init
+                                    // scripts for display-range writes.
+                                    log_kepler_rom_disp(pci_tok, data);
                                     if let Ok(loc) =
                                         nv_rs_core::gpu::rom_bit::locate(data, 0)
                                     {
