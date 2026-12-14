@@ -4317,7 +4317,10 @@ impl LiveEngine {
         // 3D class (0x404200=0xa197), so 0x5c goes to 3D as an unknown
         // method. GP len = 2 (set_object) + 5 (report sem) = 7.
         self.pramin_write32(pb, ce::method_inc(0, 0, 1));
-        self.pramin_write32(pb + 4, 0xa097);
+        // KEPLER_B is 0xa197 (nvif/class.h; GK208 sclass uses B, golden
+        // fe pack binds 0x404200=0xa197). 0xa097 is KEPLER_A: trial203
+        // trapped ILLEGAL_CLASS on the following method.
+        self.pramin_write32(pb + 4, 0xa197);
         self.pramin_write32(pb + 8, ce::method_inc(0, 0x1b00, 4));
         self.pramin_write32(pb + 12, (sem_va >> 32) as u32);
         self.pramin_write32(pb + 16, sem_va as u32);
