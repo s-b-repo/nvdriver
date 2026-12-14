@@ -4107,14 +4107,86 @@ impl LiveEngine {
         stage = 6;
         // GR ectx bind (trial163): map golden ctx into this vaspace and
         // point inst+0x210 at it (nouveau gk104_ectx_bind GR ptr0=0x210).
-        // Empty mmio patch page at VA+0x20000 (header count=0).
+        // Trial206: also map bundle/pagepool/attrib CBs and write the
+        // nouveau mmio patch list (18 pairs) into a patch page at
+        // VA+0x30000 (moved out of the ectx range, which ends at
+        // VA+0x24000). Trial205 faulted at VA 0 because bundle regs
+        // held the static pack value 0. Golden header word0 = pair
+        // count, word+4 = patch_va>>8 (nouveau gf100_gr_chan_bind).
         {
             let ctx_bytes = self.gr_ctx_sizes[0].size.div_ceil(0x1000) * 0x1000;
             let ectx_va = VA + 0x1_0000;
             let _ = self.uvm_map_range(root, root, ectx_va, self.gr_ctx_vram, ctx_bytes, true);
+            let mmio_va = VA + 0x3_0000;
+            let bundle_va = VA + 0x4_0000;
+            let pagepool_va = VA + 0x5_0000;
+            let attrib_va = VA + 0x6_0000;
+            let tpc_raw = self.rd32(0x502608) & 0x1f;
+            let tpc_total: u64 = if tpc_raw == 0 || tpc_raw > 8 {
+                2
+            } else {
+                u64::from(tpc_raw)
+            };
+            let attrib_bytes = (0x20u64 * (0x324 + 0x7ff) * tpc_total).div_ceil(0x1000) * 0x1000;
+            if let Some(p) = self.alloc_vram(0x3000, 0x1000) {
+                self.pramin_zero(p, 0x3000);
+                let _ = self.uvm_map_range(root, root, bundle_va, p, 0x3000, true);
+            }
+            if let Some(p) = self.alloc_vram(0x8000, 0x1000) {
+                self.pramin_zero(p, 0x8000);
+                let _ = self.uvm_map_range(root, root, pagepool_va, p, 0x8000, true);
+            }
+            if let Some(p) = self.alloc_vram(attrib_bytes, 0x1000) {
+                self.pramin_zero(p, attrib_bytes);
+                let _ = self.uvm_map_range(root, root, attrib_va, p, attrib_bytes, true);
+            }
             if let Some(mmio_page) = self.alloc_vram(0x1000, 0x1000) {
                 self.pramin_zero(mmio_page, 0x1000);
-                let _ = self.uvm_map_range(root, root, VA + 0x2_0000, mmio_page, 0x1000, true);
+                let _ = self.uvm_map_range(root, root, mmio_va, mmio_page, 0x1000, true);
+                let mut nr = 0u64;
+                let mut patch = |this: &mut Self, addr: u32, data: u32| {
+                    this.pramin_write32(mmio_page + nr * 4, addr);
+                    this.pramin_write32(mmio_page + nr * 4 + 4, data);
+                    nr += 2;
+                };
+                // bundle (gk104: gf100 bundle + 0x4064c8 limits)
+                patch(self, 0x408004, (bundle_va >> 8) as u32);
+                patch(self, 0x408008, 0x8000_0000 | 0x30);
+                patch(self, 0x418808, (bundle_va >> 8) as u32);
+                patch(self, 0x41880c, 0x8000_0000 | 0x30);
+                patch(self, 0x4064c8, 0x00c2_0200);
+                // pagepool (gk104: gf100 pagepool + 0x4064cc)
+                patch(self, 0x40800c, (pagepool_va >> 8) as u32);
+                patch(self, 0x408010, 0x8000_0000);
+                patch(self, 0x419004, (pagepool_va >> 8) as u32);
+                patch(self, 0x419008, 0);
+                patch(self, 0x4064cc, 0x8000_0000);
+                // attrib_cb (gf100)
+                patch(self, 0x418810, 0x8000_0000 | ((attrib_va >> 12) as u32));
+                patch(self, 0x419848, 0x1000_0000 | ((attrib_va >> 12) as u32));
+                // attrib (gf117: alpha=0x648 beta=0x218, one PPC)
+                patch(self, 0x405830, (0x218 << 16) | 0x648);
+                patch(self, 0x4064c4, ((0x648 / 4) << 16) | 0xffff);
+                patch(
+                    self,
+                    0x5030c0,
+                    (1 << 28) | ((0x218 * tpc_total as u32) << 16),
+                );
+                patch(
+                    self,
+                    0x5030e4,
+                    ((0x648 * tpc_total as u32) << 16) | (0x324 * tpc_total as u32),
+                );
+                // patch_ltc (gk104): current LTC reg values
+                let ltc0 = self.rd32(0x17e91c);
+                let ltc1 = self.rd32(0x17e920);
+                patch(self, 0x17e91c, ltc0);
+                patch(self, 0x17e920, ltc1);
+                self.pramin_write32(self.gr_ctx_vram, (nr / 2) as u32);
+                self.pramin_write32(self.gr_ctx_vram + 4, (mmio_va >> 8) as u32);
+                unsafe {
+                    nv_rs_bringup_note(self.pci, 0x4c47_06b5, tpc_raw | (nr as u32) << 8);
+                }
             }
             self.pramin_write32(inst + 0x210, (ectx_va as u32) | 4);
             self.pramin_write32(inst + 0x214, (ectx_va >> 32) as u32);
