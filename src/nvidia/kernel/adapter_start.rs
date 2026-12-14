@@ -3371,26 +3371,37 @@ fn boot_maxwell_pascal_pre_gsp_inner(
         // 4. FECS golden context size discovery (`FECS_METHOD_DISCOVER_IMAGE_SIZE = 0x10`).
         // GK208 hub-ready path: nouveau int path reads the size directly
         // from 0x409804 once bit31 of 0x409800 sets; prefer that over the
-        // method-push mailbox (kept as fallback/cross-check below).
-        let fecs_ops =
-            pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE, 0);
-        let fecs_size = exec_legacy_mmio_ops(&mut guard, &fecs_ops)?;
-        let fecs_size = if gk208_hub_size >= 0x1000
+        // method-push mailbox. On GK208 the internal hub ucode main loop
+        // only dequeues FIFO cmds 1 (ctx_chan), 2 (save) and 0x4001
+        // (ctxsw); methods 0x10/0x09 are signed-firmware WRCMDs the int
+        // hub never acks. Pushing them here only clears mailbox0 and
+        // queues hub errors, so GK208 takes the size from 0x409804 with
+        // no method push at all (nouveau gf100_gr_init_ctxctl_int).
+        let gk208_hub_ok = profile.id == nv_rs_core::gpu::legacy_hal::chip::ChipId::Gk208
+            && gk208_hub_size >= 0x1000
             && gk208_hub_size != u32::MAX
-            && (gk208_hub_size & 0xffff_0000) != 0xbadf_0000
-        {
+            && (gk208_hub_size & 0xffff_0000) != 0xbadf_0000;
+        let fecs_size = if gk208_hub_ok {
             gk208_hub_size
         } else {
-            fecs_size
+            let fecs_ops = pre_gsp_boot::fecs_method_push_mmio(
+                pre_gsp_boot::FECS_METHOD_DISCOVER_IMAGE_SIZE,
+                0,
+            );
+            exec_legacy_mmio_ops(&mut guard, &fecs_ops)?
         };
         let main_ctx_size = if fecs_size >= 0x1000
             && fecs_size != u32::MAX
             && (fecs_size & 0xffff_0000) != 0xbadf_0000
         {
-            // Trigger golden GR context save via FECS when FECS responded with a valid image size.
-            let save_ops =
-                pre_gsp_boot::fecs_method_push_mmio(pre_gsp_boot::FECS_METHOD_GOLDEN_IMAGE_SAVE, 0);
-            let _ = exec_legacy_mmio_ops(&mut guard, &save_ops);
+            if !gk208_hub_ok {
+                // Trigger golden GR context save via FECS when FECS responded with a valid image size.
+                let save_ops = pre_gsp_boot::fecs_method_push_mmio(
+                    pre_gsp_boot::FECS_METHOD_GOLDEN_IMAGE_SAVE,
+                    0,
+                );
+                let _ = exec_legacy_mmio_ops(&mut guard, &save_ops);
+            }
             u64::from(fecs_size)
         } else {
             0x18_0000

@@ -4120,6 +4120,136 @@ impl LiveEngine {
             self.pramin_write32(inst + 0x214, (ectx_va >> 32) as u32);
             self.flush_bus();
         }
+        // Phase A (trial196): nouveau gf100_grctx_generate int path on this
+        // inst, before any PFIFO runlist submit. FE force-on -> fecs reset
+        // (0x409614) -> FE auto -> SCC RAM -> WRCMD method 1 bind (poll
+        // CURRENT_CTX valid) -> grctx packs via MMIO -> unload-save trigger
+        // (clear NEW_CTX valid, fake ctxsw via 0x409000=0x100, poll
+        // CURRENT_CTX invalid). Notes 0x4c470640+.
+        {
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_0640, self.rd32(0x409800));
+                nv_rs_bringup_note(self.pci, 0x4c47_0641, self.rd32(0x409b00));
+                nv_rs_bringup_note(self.pci, 0x4c47_0642, self.rd32(0x409b04));
+                nv_rs_bringup_note(self.pci, 0x4c47_0643, self.rd32(0x409400));
+                nv_rs_bringup_note(self.pci, 0x4c47_0644, self.rd32(0x409008));
+                nv_rs_bringup_note(self.pci, 0x4c47_0645, self.rd32(0x409814));
+                nv_rs_bringup_note(self.pci, 0x4c47_0646, self.rd32(0x409c18));
+            }
+            self.wr32(0x404170, 0x12);
+            let mut fe_poll = 0u32;
+            while fe_poll < 2000 {
+                if self.rd32(0x404170) & 0x10 == 0 {
+                    break;
+                }
+                fe_poll += 1;
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+            self.wr32(0x409614, 0x70);
+            unsafe { nv_rs_os_busy_us(10) };
+            let rs = self.rd32(0x409614);
+            self.wr32(0x409614, (rs & !0x700) | 0x700);
+            unsafe { nv_rs_os_busy_us(10) };
+            let _ = self.rd32(0x409614);
+            self.wr32(0x404170, 0x10);
+            let mut fe_poll2 = 0u32;
+            while fe_poll2 < 2000 {
+                if self.rd32(0x404170) & 0x10 == 0 {
+                    break;
+                }
+                fe_poll2 += 1;
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+            self.wr32(0x40802c, 1);
+            self.flush_bus();
+            let inst_words = ((inst >> 12) as u32) & 0x0fff_ffff;
+            self.wr32(0x409840, 0x8000_0000);
+            self.wr32(0x409500, 0x8000_0000 | inst_words);
+            self.wr32(0x409504, 1);
+            self.flush_bus();
+            let mut bind_poll = 0u32;
+            let mut bind_cur = 0u32;
+            let mut bind_mb = 0u32;
+            while bind_poll < 2000 {
+                bind_mb = self.rd32(0x409800);
+                bind_cur = self.rd32(0x409b00);
+                if bind_cur & 0x8000_0000 != 0 {
+                    break;
+                }
+                bind_poll += 1;
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_0647, self.rd32(0x404170));
+                nv_rs_bringup_note(self.pci, 0x4c47_0648, fe_poll | fe_poll2 << 16);
+                nv_rs_bringup_note(self.pci, 0x4c47_0649, self.rd32(0x409614));
+                nv_rs_bringup_note(self.pci, 0x4c47_064a, bind_mb);
+                nv_rs_bringup_note(self.pci, 0x4c47_064b, bind_cur);
+                nv_rs_bringup_note(self.pci, 0x4c47_064c, bind_poll);
+                nv_rs_bringup_note(self.pci, 0x4c47_064d, self.rd32(0x409b04));
+                nv_rs_bringup_note(self.pci, 0x4c47_064e, self.rd32(0x409814));
+                nv_rs_bringup_note(self.pci, 0x4c47_064f, self.rd32(0x409c18));
+                nv_rs_bringup_note(self.pci, 0x4c47_0650, self.rd32(0x409400));
+                nv_rs_bringup_note(self.pci, 0x4c47_0651, self.rd32(0x409008));
+                nv_rs_bringup_note(self.pci, 0x4c47_0652, self.rd32(0x409104));
+            }
+            // grctx packs via MMIO (nouveau grctx->main pack execution).
+            for &(addr, count, pitch, data) in &crate::gk208_ctx_values::GK208_CTX_VALUES {
+                let mut a = addr;
+                let mut left = count;
+                while left > 0 {
+                    self.wr32(u64::from(a), data);
+                    a = a.wrapping_add(pitch);
+                    left -= 1;
+                }
+            }
+            self.flush_bus();
+            let mut idle_poll = 0u32;
+            while idle_poll < 2000 {
+                let _ = self.rd32(0x400700);
+                if self.rd32(0x40060c) & 1 == 0 {
+                    break;
+                }
+                idle_poll += 1;
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+            let nxt = self.rd32(0x409b04);
+            self.wr32(0x409b04, nxt & !0x8000_0000);
+            self.wr32(0x409000, 0x100);
+            self.flush_bus();
+            let mut save_poll = 0u32;
+            let mut save_cur = 0u32;
+            while save_poll < 2000 {
+                save_cur = self.rd32(0x409b00);
+                if save_cur & 0x8000_0000 == 0 {
+                    break;
+                }
+                save_poll += 1;
+                unsafe { nv_rs_os_busy_us(1000) };
+            }
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_0653, save_cur);
+                nv_rs_bringup_note(self.pci, 0x4c47_0654, save_poll | idle_poll << 16);
+                nv_rs_bringup_note(self.pci, 0x4c47_0655, self.rd32(0x409814));
+                nv_rs_bringup_note(self.pci, 0x4c47_0656, self.rd32(0x409c18));
+                nv_rs_bringup_note(self.pci, 0x4c47_0657, self.rd32(0x409400));
+                nv_rs_bringup_note(self.pci, 0x4c47_0658, self.rd32(0x409008));
+                nv_rs_bringup_note(self.pci, 0x4c47_0659, self.rd32(0x409800));
+                nv_rs_bringup_note(self.pci, 0x4c47_065a, nxt);
+                for i in 0..8u64 {
+                    nv_rs_bringup_note(
+                        self.pci,
+                        0x4c47_0660 + i as u32,
+                        self.pramin_read32(self.gr_ctx_vram + i * 4),
+                    );
+                }
+                nv_rs_bringup_note(
+                    self.pci,
+                    0x4c47_0668,
+                    self.pramin_read32(self.gr_ctx_vram + 0x100),
+                );
+            }
+        }
         self.wr32(0x204, 3);
         self.wr32(0x2200, self.rd32(0x2200) | 1);
         self.wr32(0x2a04, self.rd32(0x2a04) | 0xbfff_ffff);
@@ -4648,8 +4778,9 @@ impl LiveEngine {
                 self.pramin_write32(self.gr_ctx_vram + 0x1c, 1);
             }
             self.kepler_ce_selftest();
-            // GR self-test disabled: FECS/GPCCS internal handshake for
-            // ctx load still blocks (trials 182-195); function kept.
+            // GR self-test re-enabled (trial196): Phase A nouveau generate
+            // bind+save diagnostic, then the PFIFO GR runlist submit.
+            self.kepler_gr_selftest();
         }
         Ok(())
     }
