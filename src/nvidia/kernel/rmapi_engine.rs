@@ -1291,32 +1291,6 @@ impl LiveEngine {
         let _ = self.flush_tlb(pde3);
     }
 
-    /// Trial218 diagnostic: PFIFO/GR fault snapshot for GK208 engines.
-    #[inline(never)]
-    pub fn gk208_fault_snapshot(&self) {
-        unsafe extern "C" {
-            fn nv_rs_bringup_note(pci: *mut core::ffi::c_void, code: u32, value: u32);
-        }
-        unsafe {
-            nv_rs_bringup_note(self.pci, 0x4c47_0710, self.rd32(0x2800));
-            nv_rs_bringup_note(self.pci, 0x4c47_0711, self.rd32(0x2804));
-            nv_rs_bringup_note(self.pci, 0x4c47_0712, self.rd32(0x2808));
-            nv_rs_bringup_note(self.pci, 0x4c47_0713, self.rd32(0x280c));
-            nv_rs_bringup_note(self.pci, 0x4c47_0714, self.rd32(0x400100));
-            nv_rs_bringup_note(self.pci, 0x4c47_0715, self.rd32(0x400704));
-            nv_rs_bringup_note(self.pci, 0x4c47_0716, self.rd32(0x400708));
-            nv_rs_bringup_note(self.pci, 0x4c47_0717, self.rd32(0x400110));
-            nv_rs_bringup_note(self.pci, 0x4c47_0718, self.rd32(0x409b00));
-            nv_rs_bringup_note(self.pci, 0x4c47_0719, self.rd32(0x409814));
-            nv_rs_bringup_note(self.pci, 0x4c47_071a, self.rd32(0x2640));
-            nv_rs_bringup_note(self.pci, 0x4c47_071b, self.rd32(0x2100));
-            nv_rs_bringup_note(self.pci, 0x4c47_071c, self.rd32(0x409400));
-            nv_rs_bringup_note(self.pci, 0x4c47_071d, self.rd32(0x409714));
-            nv_rs_bringup_note(self.pci, 0x4c47_071e, self.rd32(0x409420));
-            nv_rs_bringup_note(self.pci, 0x4c47_071f, self.rd32(0x409100));
-        }
-    }
-
     /// Maps an arbitrary list of 4 KiB sysmem physical page addresses (`page_phys`)
     /// into a UVM VA space's `pde0` and invalidates the GV100 MMU TLB for `pde3`.
     #[inline(never)]
@@ -3054,44 +3028,7 @@ impl LiveEngine {
         let ramfc_ac = self.pramin_read32(inst + 0xac);
         self.pramin_write32(inst + 0xac, ramfc_ac | 0x1_0000);
         self.flush_bus();
-        // Trial220 diagnostic: read back PDE/PTE for GOLDEN_CTX_VA.
-        if let Ok(walk) = mmu_v1::walk_va(GOLDEN_CTX_VA, 16) {
-            let pde_addr = root + u64::from(walk.pde_index) * 8;
-            let raw_pde = u64::from(self.pramin_read32(pde_addr))
-                | (u64::from(self.pramin_read32(pde_addr + 4)) << 32);
-            let dec = mmu_v1::decode_pde_multi(raw_pde);
-            let pte_raw = if dec.addr_small != 0 {
-                self.pramin_read32(dec.addr_small + u64::from(walk.small_pte_index) * 8)
-            } else {
-                0
-            };
-            unsafe {
-                nv_rs_bringup_note(self.pci, 0x4c47_070a, raw_pde as u32);
-                nv_rs_bringup_note(self.pci, 0x4c47_070b, pte_raw);
-                nv_rs_bringup_note(self.pci, 0x4c47_070c, dec.addr_small as u32);
-            }
-        }
         unsafe {
-            nv_rs_bringup_note(self.pci, 0x4c47_0720, self.pramin_read32(inst + 0x30));
-            nv_rs_bringup_note(self.pci, 0x4c47_0721, self.pramin_read32(inst + 0x94));
-            nv_rs_bringup_note(self.pci, 0x4c47_0722, self.pramin_read32(inst + 0xac));
-            nv_rs_bringup_note(self.pci, 0x4c47_0723, self.pramin_read32(inst + 0x30 + 0x88));
-            nv_rs_bringup_note(self.pci, 0x4c47_0724, self.pramin_read32(inst + 0xf4));
-            nv_rs_bringup_note(self.pci, 0x4c47_0725, self.pramin_read32(inst + 0xf8));
-            nv_rs_bringup_note(self.pci, 0x4c47_0726, self.pramin_read32(inst + 0xfc));
-            nv_rs_bringup_note(self.pci, 0x4c47_0727, self.pramin_read32(inst + 0x9c));
-            nv_rs_bringup_note(self.pci, 0x4c47_0728, self.pramin_read32(inst + 0x84));
-            nv_rs_bringup_note(self.pci, 0x4c47_0729, self.pramin_read32(inst + 0xe4));
-            nv_rs_bringup_note(self.pci, 0x4c47_072a, self.pramin_read32(inst + 0x48));
-            nv_rs_bringup_note(self.pci, 0x4c47_072b, self.pramin_read32(inst + 0x4c));
-            nv_rs_bringup_note(self.pci, 0x4c47_072c, self.pramin_read32(inst + 0x290));
-            nv_rs_bringup_note(self.pci, 0x4c47_072d, self.pramin_read32(inst + 0x294));
-            nv_rs_bringup_note(self.pci, 0x4c47_072e, self.pramin_read32(inst + 0x298));
-            nv_rs_bringup_note(self.pci, 0x4c47_072f, self.pramin_read32(inst + 0x29c));
-            nv_rs_bringup_note(self.pci, 0x4c47_0730, self.pramin_read32(inst + 0x2a0));
-            nv_rs_bringup_note(self.pci, 0x4c47_0731, self.pramin_read32(inst + 0x2a4));
-            nv_rs_bringup_note(self.pci, 0x4c47_0732, self.pramin_read32(inst + 0x2a8));
-            nv_rs_bringup_note(self.pci, 0x4c47_0733, self.pramin_read32(inst + 0x2ac));
             nv_rs_bringup_note(self.pci, 0x4c47_0700, self.pramin_read32(inst + 0x210));
             nv_rs_bringup_note(self.pci, 0x4c47_0701, root as u32);
             nv_rs_bringup_note(self.pci, 0x4c47_0702, clone as u32);
@@ -7815,18 +7752,6 @@ impl LiveEnginePool {
                 ok
             }
             None => false,
-        }
-    }
-
-    /// Trial218 diagnostic: snapshot fault regs on every GK208 engine.
-    pub fn gk208_fault_snapshot_all(&mut self) {
-        for eng in self.engines.iter_mut() {
-            if eng.active
-                && !eng.pci.is_null()
-                && matches!(eng.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208))
-            {
-                eng.gk208_fault_snapshot();
-            }
         }
     }
 

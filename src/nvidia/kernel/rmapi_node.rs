@@ -4097,9 +4097,6 @@ pub unsafe extern "C" fn nv_rs_rmapi_execute(
             return EINVAL;
         }
         ptr::write(write_count, 0);
-        // Trial218 diagnostic: GK208 fault snapshot on every userspace
-        // RMAPI escape (probe re-issues a control after a sem timeout).
-        (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).gk208_fault_snapshot_all();
         let top = block(top, top_length);
         #[cfg(not(nv_rs_edu_guest))]
         let caller_pid = {
