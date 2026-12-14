@@ -2133,6 +2133,28 @@ pub(crate) unsafe fn update_live_telemetry(
                 f.live_mclk_observed = true;
             }
         }
+        // Trial217 diagnostic (GK208 only): PFIFO/GR fault snapshot on
+        // every telemetry tick while parked, so a userspace-submitted
+        // pushbuffer that stalls (probe_gr sem timeout) leaves evidence.
+        if f.arch()[0] == 0x10 {
+            unsafe extern "C" {
+                fn nv_rs_bringup_note(pci: *mut core::ffi::c_void, code: u32, value: u32);
+            }
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_0710, rd(0x2800));
+                nv_rs_bringup_note(pci, 0x4c47_0711, rd(0x2804));
+                nv_rs_bringup_note(pci, 0x4c47_0712, rd(0x2808));
+                nv_rs_bringup_note(pci, 0x4c47_0713, rd(0x280c));
+                nv_rs_bringup_note(pci, 0x4c47_0714, rd(0x40_0100));
+                nv_rs_bringup_note(pci, 0x4c47_0715, rd(0x40_0704));
+                nv_rs_bringup_note(pci, 0x4c47_0716, rd(0x40_0708));
+                nv_rs_bringup_note(pci, 0x4c47_0717, rd(0x40_0110));
+                nv_rs_bringup_note(pci, 0x4c47_0718, rd(0x40_9b00));
+                nv_rs_bringup_note(pci, 0x4c47_0719, rd(0x40_9814));
+                nv_rs_bringup_note(pci, 0x4c47_071a, rd(0x2640));
+                nv_rs_bringup_note(pci, 0x4c47_071b, rd(0x2100));
+            }
+        }
         if let Some(uv) = hw_volt_uv {
             if (500_000..=1_200_000).contains(&uv) {
                 f.live_volt_uv = uv;
