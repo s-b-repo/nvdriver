@@ -4508,6 +4508,13 @@ impl LiveEngine {
         let _ = self.uvm_submit_ce_runlist(0, &[]);
         let _ = self.uvm_finish_unbind_ce_channel(CHID);
         self.flush_bus();
+        // Restore master golden header (Phase A ectx bind overwrote it
+        // with the self-test patch count/VA; clones must not inherit
+        // a pointer into this dead VAS). Activation values: count=0,
+        // mmio_va = (VA+0x20000)>>8.
+        self.pramin_write32(self.gr_ctx_vram, 0);
+        self.pramin_write32(self.gr_ctx_vram + 4, ((VA + 0x2_0000) >> 8) as u32);
+        self.flush_bus();
         // Trial207: hub liveness after Phase B teardown.
         unsafe {
             nv_rs_bringup_note(self.pci, 0x4c47_06b9, self.rd32(0x409100));

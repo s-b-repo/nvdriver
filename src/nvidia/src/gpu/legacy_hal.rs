@@ -2184,8 +2184,10 @@ mod tests {
         let gk208 = chip::profile_for_hal_index(0x16).expect("GK208 hal 22 profile");
         assert_eq!(gk208.id, chip::ChipId::Gk208);
         assert_eq!((gk208.arch, gk208.impl_id), (0x10, 0x08));
-        assert_eq!(gk208.gr_class, 0xa097);
-        assert_eq!(gk208.compute_class, 0xa0c0);
+        // B-series GR/compute: hardware trial203 trapped ILLEGAL_CLASS
+        // for KEPLER_A on GK208; nouveau sclass + golden FE pack use B.
+        assert_eq!(gk208.gr_class, 0xa197);
+        assert_eq!(gk208.compute_class, 0xa1c0);
         assert_eq!(gk208.gpfifo_class, 0xa06f);
         assert_eq!(gk208.copy_class, 0xa0b5);
         assert_eq!(

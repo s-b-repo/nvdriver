@@ -452,8 +452,11 @@ pub const MAXWELL_PASCAL_PROFILES: [chip::ChipProfile; 12] = [
         gpfifo_class: 0xc06f,
     },
     // GK208 (Kepler, GT 740M): HAL slot 22 (470.256.02 table row 22).
-    // Shape follows GM108 (impl 8, MMU v1, no ACR); class IDs are the
-    // 470 REA a-series (PR #972 report section 2).
+    // Shape follows GM108 (impl 8, MMU v1, no ACR); GR/compute class IDs
+    // are the B series (0xa197/0xa1c0): hardware trial203 trapped
+    // ILLEGAL_CLASS for KEPLER_A, nouveau gk208 sclass and the golden
+    // FE pack (0x404200=0xa197) use B. Channel/CE stay A (0xa06f/0xa0b5,
+    // live-verified).
     chip::ChipProfile {
         id: chip::ChipId::Gk208,
         hal_index: 0x16,
@@ -469,8 +472,8 @@ pub const MAXWELL_PASCAL_PROFILES: [chip::ChipProfile; 12] = [
         runlist_entry_bytes: 8,
         max_channels: 0x800,
         fault_buffer_class: 0,
-        gr_class: 0xa097,
-        compute_class: 0xa0c0,
+        gr_class: 0xa197,
+        compute_class: 0xa1c0,
         copy_class: 0xa0b5,
         gpfifo_class: 0xa06f,
     },

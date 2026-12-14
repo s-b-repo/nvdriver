@@ -199,8 +199,13 @@ pub const fn is_copy_engine_class(class_id: u16) -> bool {
 /// `rmapi::providers::class_db::map_class_for_arch()` so architecture class tables stay in sync.
 pub const fn arch_classes(family: ArchFamily, boot42_impl: u32) -> (u16, u16, u16, u16) {
     match (family, boot42_impl) {
-        // GK208 (impl 8): 470.256.02 `_nv025566rm`/`_nv020953rm` (PR #972 REA).
-        // Only impl 8 is admitted by `profile_for`; other Kepler impls are rejected there.
+        // GK208 (impl 8): B-series GR/compute (0xa1c0/0xa197) — hardware
+        // trial203 trapped ILLEGAL_CLASS for KEPLER_A 0xa097, nouveau
+        // gk208 sclass uses KEPLER_B/COMPUTE_B, golden FE pack binds
+        // 0x404200=0xa197. The 470 REA ladders recognize both series
+        // cross-chip; they do not bind GK208 to A. Other Kepler impls
+        // (not admitted by `profile_for`) keep the A tuple.
+        (ArchFamily::Kepler, 8) => (0xa1c0, 0xa197, 0xa06f, 0xa0b5),
         (ArchFamily::Kepler, _) => (0xa0c0, 0xa097, 0xa06f, 0xa0b5),
         (ArchFamily::Maxwell1, _) => (0xb0c0, 0xb097, 0xb06f, 0xb0b5),
         (ArchFamily::Maxwell2, _) => (0xb1c0, 0xb197, 0xb06f, 0xb0b5),
@@ -503,8 +508,8 @@ mod tests {
         assert_eq!(id.boot0_impl, 0x8);
         let prof = profile_for(0x10, 0x8).expect("GK208 (0x10, 8) must resolve");
         assert_eq!(prof.family, ArchFamily::Kepler);
-        assert_eq!(prof.compute_class, 0xa0c0);
-        assert_eq!(prof.three_d_class, 0xa097);
+        assert_eq!(prof.compute_class, 0xa1c0);
+        assert_eq!(prof.three_d_class, 0xa197);
         assert_eq!(prof.channel_class, 0xa06f);
         assert_eq!(prof.copy_engine_class, 0xa0b5);
         assert_eq!(prof.usermode_class, None);

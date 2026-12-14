@@ -1211,7 +1211,8 @@ nouveau** (hangs/UAF; reboot to recover, user's run only).
 ### Done and live-verified on GK208
 - Admission: `GK208_PRODUCTS` (`10de:1292`), `ArchFamily::Kepler (0x10)`,
   `ChipId::Gk208` legacy profile (hal `0x16`, MMU V1, ACR none), classes
-  compute `0xa0c0` / 3D `0xa097` / channel `0xa06f` / CE `0xa0b5`.
+  compute `0xa1c0` / 3D `0xa197` (KEPLER_B, corrected trials 203-206) /
+  channel `0xa06f` / CE `0xa0b5`.
 - VBIOS POST: ACPI `_ROM` capture + BIT/rammap parse + init-script interpreter
   (all 6 POST scripts, `done_mask=0x3f`); VRAM sizing via GF108 FBPA method =
   2048 MiB (FBPA `0x11020c = 0x800` after POST).

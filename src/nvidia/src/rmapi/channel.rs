@@ -74,12 +74,17 @@ pub const CLASS_COMPUTE_MAXWELL_A: u32 = 0xb0c0;
 pub const CLASS_COMPUTE_MAXWELL_B: u32 = 0xb1c0;
 pub const CLASS_COMPUTE_PASCAL_A: u32 = 0xc0c0;
 pub const CLASS_COMPUTE_PASCAL_B: u32 = 0xc1c0;
+pub const CLASS_COMPUTE_KEPLER_A: u32 = 0xa0c0;
+pub const CLASS_COMPUTE_KEPLER_B: u32 = 0xa1c0;
 pub const CLASS_COPY: u32 = 0xc3b5;
+pub const CLASS_COPY_KEPLER: u32 = 0xa0b5;
 pub const CLASS_COPY_MAXWELL: u32 = 0xb0b5;
 pub const CLASS_COPY_PASCAL_A: u32 = 0xc0b5;
 pub const CLASS_COPY_PASCAL_B: u32 = 0xc1b5;
 pub const CLASS_FAULT_BUFFER_MAXWELL: u32 = 0xb069;
 pub const CLASS_3D_VOLTA: u32 = 0xc397;
+pub const CLASS_3D_KEPLER_A: u32 = 0xa097;
+pub const CLASS_3D_KEPLER_B: u32 = 0xa197;
 pub const CLASS_TWOD: u32 = 0x902d;
 pub const CLASS_NVDEC_GP104: u32 = 0xc2b0;
 pub const CLASS_NVDEC: u32 = 0xc3b0;
@@ -95,6 +100,8 @@ pub const fn is_compute_class(class: u32) -> bool {
             | CLASS_COMPUTE_MAXWELL_B
             | CLASS_COMPUTE_PASCAL_A
             | CLASS_COMPUTE_PASCAL_B
+            | CLASS_COMPUTE_KEPLER_A
+            | CLASS_COMPUTE_KEPLER_B
     )
 }
 
@@ -107,14 +114,22 @@ pub const fn is_compute_mmio_class(class: u32) -> bool {
 
 #[inline]
 pub const fn is_gr_class(class: u32) -> bool {
-    is_compute_class(class) || class == CLASS_3D_VOLTA || class == CLASS_TWOD
+    is_compute_class(class)
+        || class == CLASS_3D_VOLTA
+        || class == CLASS_3D_KEPLER_A
+        || class == CLASS_3D_KEPLER_B
+        || class == CLASS_TWOD
 }
 
 #[inline]
 pub const fn is_copy_class(class: u32) -> bool {
     matches!(
         class,
-        CLASS_COPY | CLASS_COPY_MAXWELL | CLASS_COPY_PASCAL_A | CLASS_COPY_PASCAL_B
+        CLASS_COPY
+            | CLASS_COPY_KEPLER
+            | CLASS_COPY_MAXWELL
+            | CLASS_COPY_PASCAL_A
+            | CLASS_COPY_PASCAL_B
     )
 }
 /// Internal classes the constructors allocate themselves: the two graphics context
@@ -2126,7 +2141,10 @@ impl<A: RmAlloc> Table<A> {
         let (base, userd, userd_aperture, userd_memory, userd_pages, userd_sysmem) = if userd_memory
             == 0
         {
-            if matches!(request.class, CLASS_CHANNEL_MAXWELL | CLASS_CHANNEL_PASCAL) {
+            if matches!(
+                request.class,
+                CLASS_CHANNEL_MAXWELL | CLASS_CHANNEL_PASCAL | CLASS_CHANNEL_KEPLER
+            ) {
                 let slot_off = u64::from(id) * (fifo::USERD_BYTES as u64);
                 let (base, userd) = if request.class == CLASS_CHANNEL_PASCAL {
                     match engine.pascal_userd_slot(request.gpu, id) {
