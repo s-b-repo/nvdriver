@@ -1528,3 +1528,37 @@ UVM/CE gaps, display feasibility, probe design) + implementation:
   enumeration (read-only) not yet done. Offline gates green:
   cargo test 2076 passed, clippy/fmt clean, module gate
   passed:true stack 1016.
+
+### Update 2026-12-14 (trials 229-230): multi-TSG WON, DCB headless, CE prod stalls
+
+Four REA subagents (multi-TSG ctxsw, fault buffer, CE userspace,
+display DCB) + implementation, pushed to s-b-repo (724c82bb..16376bb3):
+
+- **Multi-TSG (cbcd2e8c, trial230 WON)**: GK208 rl0 hook now binds
+  ectx (per-TSG clone + CBs + RAMFC) for EVERY distinct channel
+  entry, deduped; NEW_CTX preset first entry only (PFIFO CSREQ
+  expected for later switches — confirmed). `probe_gr2.py`
+  (2 TSGs x 1 channel): phase1 sem 0ms, phase2 ch1 sem 0ms, ch2
+  sem 1ms, GP_GET 2/1. probe_map regression green, clean unload.
+- **Fault buffer (7f74a24c)**: REA proves stock has NO replayable
+  fault buffer on Kepler/Maxwell (OGKM uvm_maxwell_fault_buffer
+  all-unsupported, no GK HAL entry; 0xb069 starts at Pascal).
+  Fixed `GpuProperties::for_arch` 0x100 fall-through to Volta
+  defaults -> replayable=false, scoped=false (Maxwell semantics).
+  Eager managed mapping unchanged (keys off ring, always off).
+- **Display tier-1 (16376bb3, trials229/230)**: read-only DCB
+  enumeration live (notes 0x4c470400+). Toshiba result: offset
+  0x62a5, ver 0x40, hdr_len 27, entry_count **0**, entry_size 8,
+  sig 0x4edcbdcb, conn_ptr 0x6514 — VBIOS describes NO outputs
+  (headless by design; Intel owns eDP/HDMI/VGA on this unit, all
+  under 00:02.0 in /sys/class/drm). Tier-2 = engine init +
+  synthetic head/SOR/window programming proven by readback.
+  Fix along the way: parse_header variable copy_from_slice ->
+  bounded loop (inlined memcpy broke module gate).
+- **CE userspace (trial229, OPEN)**: `probe_ce.py` trial A (legacy
+  group engineType 9, BIND=0, runlist 4) — all RM/UVM gates 0,
+  engine_object 0xa0b5 = 0x22, but SEQ1 TIMEOUT (GP_GET=0: PBDMA
+  never fetched GP entry). Internal CE self-test still stage 10
+  in same load. Next: compare production vs self-test inst image
+  (RAMFC/PDB) / runlist-4 load path. Stock-UVM FFI bridge remains
+  GV100-shaped (descriptor, 0xc36f, v2 pages) — not first route.
