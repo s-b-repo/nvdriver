@@ -1549,12 +1549,33 @@ display DCB) + implementation, pushed to s-b-repo (724c82bb..16376bb3):
 - **Display tier-1 (16376bb3, trials229/230)**: read-only DCB
   enumeration live (notes 0x4c470400+). Toshiba result: offset
   0x62a5, ver 0x40, hdr_len 27, entry_count **0**, entry_size 8,
-  sig 0x4edcbdcb, conn_ptr 0x6514 — VBIOS describes NO outputs
-  (headless by design; Intel owns eDP/HDMI/VGA on this unit, all
-  under 00:02.0 in /sys/class/drm). Tier-2 = engine init +
-  synthetic head/SOR/window programming proven by readback.
+  sig 0x4edcbdcb, conn_ptr 0x6514 (connector table ver 0x40,
+  hdr 5, count 0, entry size 4 — trial231 +0xa/+0xb) — VBIOS
+  describes NO outputs (headless by design; Intel owns
+  eDP/HDMI/VGA on this unit, all under 00:02.0 in /sys/class/drm).
   Fix along the way: parse_header variable copy_from_slice ->
   bounded loop (inlined memcpy broke module gate).
+- **Display power evidence chain (trials 231-233)**: EVO init
+  probe (nouveau gf119_disp_init) replicated in
+  `gk208_disp_init_probe` (notes 0x4c4705xx) — result: EVERY
+  PDISP register (0x610000-0x63ffff) reads badf1301, including
+  pristine reads BEFORE our bring-up, pristine /dev/mem BAR0
+  reads with zero drivers loaded, and after a PMC bit30
+  (PDISPLAY, rnndb nv_pmc_enable) engine power cycle
+  (0x610088 still badf after 2 s poll). GPU is D0 pristine, so
+  the block itself is gated. Static init-script survey
+  (`log_kepler_rom_disp`, notes 0x4c47062x/63x): BIT init
+  table @0x2ba, scripts walked 67/12/212/12/2 opcodes —
+  ZERO register operands in 0x600000..0x640000. Conclusion:
+  this VBIOS never powers or describes the NVIDIA display
+  engine (muxless Optimus: outputs on Intel). Stock parity
+  fix (4cb6be9a): `query_gpu_caps` display_present now requires
+  prof.disp_class != 0 (no invented heads for Kepler).
+  Tier-2 status: engine/hw path proven nonexistent on this
+  machine; register-level display bring-up remains
+  unpublishable here. Nouveau-load experiment (would show
+  whether the block can be powered at all on this board)
+  needs explicit user approval per AGENTS (reboot risk).
 - **CE userspace (trial229, OPEN)**: `probe_ce.py` trial A (legacy
   group engineType 9, BIND=0, runlist 4) — all RM/UVM gates 0,
   engine_object 0xa0b5 = 0x22, but SEQ1 TIMEOUT (GP_GET=0: PBDMA
