@@ -4310,13 +4310,19 @@ impl LiveEngine {
         stage = 7;
         let pb = ring + 0x1000;
         let sem_va = VA + 0x2000;
-        self.pramin_write32(pb, ce::method_inc(0, 0x5c, 5));
-        self.pramin_write32(pb + 4, sem_va as u32);
-        self.pramin_write32(pb + 8, (sem_va >> 32) as u32);
-        self.pramin_write32(pb + 12, SEQ);
-        self.pramin_write32(pb + 16, 0);
-        self.pramin_write32(pb + 20, 0x0110_0001);
-        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 6);
+        // Trial199: SET_OBJECT(KEPLER_B 0xa097) on subc0 first (as CE
+        // selftest does with 0xa0b5), then the existing sem sequence.
+        // Trial198 proved hub ctx load completes with the manual
+        // NEW_CTX doorbell; PB execution never lands the sem.
+        self.pramin_write32(pb, ce::method_inc(0, 0, 1));
+        self.pramin_write32(pb + 4, 0xa097);
+        self.pramin_write32(pb + 8, ce::method_inc(0, 0x5c, 5));
+        self.pramin_write32(pb + 12, sem_va as u32);
+        self.pramin_write32(pb + 16, (sem_va >> 32) as u32);
+        self.pramin_write32(pb + 20, SEQ);
+        self.pramin_write32(pb + 24, 0);
+        self.pramin_write32(pb + 28, 0x0110_0001);
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 8);
         self.pramin_write32(ring, gp[0]);
         self.pramin_write32(ring + 4, gp[1]);
         self.flush_bus();
@@ -4375,6 +4381,13 @@ impl LiveEngine {
             nv_rs_bringup_note(self.pci, 0x4c47_0685, self.rd32(0x40060c));
             nv_rs_bringup_note(self.pci, 0x4c47_0686, self.rd32(0x409c00));
             nv_rs_bringup_note(self.pci, 0x4c47_0687, self.rd32(0x409604));
+            nv_rs_bringup_note(self.pci, 0x4c47_0688, self.rd32(0x409808));
+            nv_rs_bringup_note(self.pci, 0x4c47_0689, self.rd32(0x40980c));
+            nv_rs_bringup_note(self.pci, 0x4c47_068a, self.rd32(0x409810));
+            nv_rs_bringup_note(self.pci, 0x4c47_068b, self.rd32(0x400704));
+            nv_rs_bringup_note(self.pci, 0x4c47_068c, self.rd32(0x400708));
+            nv_rs_bringup_note(self.pci, 0x4c47_068d, self.rd32(0x400110));
+            nv_rs_bringup_note(self.pci, 0x4c47_068e, self.rd32(0x400100));
         }
         unsafe {
             nv_rs_bringup_note(self.pci, 0x4c47_0a00, self.pramin_read32(ring + 0x2000));
