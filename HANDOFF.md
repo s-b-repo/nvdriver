@@ -1431,3 +1431,35 @@ GR golden generation, cleanup of self-test diagnostic dumps.
   next bind queues but never executes. Trial197 snapshots hub state
   (SIGNAL/IDLE_STATUS/MMCTX_CTRL/UC_CTRL/GPCCS) after the Phase B
   poll, before teardown (notes `0x4c470670+`).
+
+### Update 2026-12-14 (trials 197-206): GR EXECUTION WORKS
+
+- Trial197: hub not wedged after Phase B (UC_CTRL SLEEPING,
+  INTR_EN=0x8704, mailbox ready) but `CURRENT_CTX`/`NEW_CTX` valid
+  bits clear — PFIFO never presets NEW_CTX, so its FIFO ctxsw
+  no-ops in hub main. Trial198: manual doorbell (NEW_CTX =
+  inst|valid + `0x409000=0x100`) loads GR ctx in 1ms.
+- Trials 199-202: PB sem still never lands (HOST sem at 0x5c goes
+  to the 3D class bound by the golden fe pack, `0x404200=0xa197`);
+  GP_GET pramin +0x88 stays 0 in all variants (not GK208 writeback
+  offset — ignore it; FE trap regs prove PB execution).
+- Trial203: report semaphore at 0x1b00 traps ILLEGAL_CLASS with
+  `SET_OBJECT(0xa097)` = KEPLER_A. **GK208 uses KEPLER_B 0xa197**
+  (nvif/class.h; nouveau gk208 sclass). Our chip profile still
+  returns the A classes (0xa097/0xa0c0) — production fix pending.
+- Trial204: `SET_OBJECT(0xa197)` + report sem 0x1b00 executes
+  cleanly through the last method, but PFIFO VM_FAULT addr=0:
+  bundle/pagepool/attrib CB regs hold static pack value 0.
+- **Trial206 (commit fd2ae67f): GR sem lands (stage 10).**
+  Allocate+map bundle CB 0x3000 / pagepool 0x8000 / attrib CB
+  (`0x20*(0x324+0x7ff)*tpc_total`, tpc_total=2 from `0x502608`),
+  mmio patch page at VA+0x30000 with the 18-pair nouveau patch
+  list (bundle/pagepool/attrib_cb/attrib gf117/patch_ltc),
+  golden header count=18 + mmio_va>>8. Hub ctx_mmio_exec applies
+  patches at load (`0x408004=0x01000400` etc. in snapshot).
+- Remaining: hub stops between activations (2nd open: mailbox0=0,
+  UC_CTRL STOPPED, INTR_EN=0, bind timeout) — investigate what
+  stops it (teardown ctxsw vs re-activation stages) and whether
+  PFIFO presets NEW_CTX in the production channel path (manual
+  doorbell is selftest-only). CE/UVM/probe all still green;
+  module gate passed:true at every trial.
