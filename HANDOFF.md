@@ -1463,3 +1463,21 @@ GR golden generation, cleanup of self-test diagnostic dumps.
   PFIFO presets NEW_CTX in the production channel path (manual
   doorbell is selftest-only). CE/UVM/probe all still green;
   module gate passed:true at every trial.
+
+### Update 2026-12-14 (trials 207-208): hub re-boot on stop, GR wins every activation
+
+- Trial207: hub survives GR selftest teardown (UC_CTRL SLEEPING,
+  INTR_EN=0x8704, mailbox ready after Phase B teardown) but is
+  STOPPED at 2nd-activation GR selftest entry. The stop happens
+  during probe activity / re-activation stages in between (no
+  kernel write to UC_CTRL exists outside the GK208 boot block).
+- Trial208 (commit de1776c2): GK208 adapter block re-runs the hub
+  boot sequence whenever UC_CTRL STOPPED (bit4) is set, instead
+  of once per load. Result: hub re-boots cleanly, **GR sem lands
+  (stage 10) on both activations**, CE green both times.
+- Production gaps left: (a) PFIFO presets NEW_CTX in the real
+  channel_allocate path (selftest uses a manual doorbell);
+  (b) GK208 profile class IDs still A-series (0xa097/0xa0c0 from
+  470 REA) while nouveau-derived golden/FE uses B (0xa197/0xa1c0)
+  — reconcile before wiring production GR channels;
+  (c) display modeset still deferred by design.
