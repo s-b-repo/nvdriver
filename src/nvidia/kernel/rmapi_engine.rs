@@ -301,7 +301,7 @@ const GOLDEN_ATTRIB_CB_VA: u64 = 0x1_0100_0000;
 const GOLDEN_ATTRIB_CB_SIZE: u32 = 0x98_2c00;
 /// GK208 mmio patch page VA (per-channel CB address patches applied by
 /// the hub at ctx load; page built once at legacy activation).
-const GOLDEN_PATCH_VA: u64 = 0x1_0000_2000;
+const GOLDEN_PATCH_VA: u64 = 0x1_0000_9000;
 /// Patch (addr,data) pair count in the GK208 patch page (bundle 5 +
 /// pagepool 5 + attrib_cb 2 + attrib 4 + patch_ltc 2).
 const GK208_GR_PATCH_PAIRS: u32 = 18;
@@ -4487,37 +4487,11 @@ impl LiveEngine {
             self.wr32(reg4, self.rd32(reg4) | 0x400);
             self.flush_bus();
         }
-        // Trial198: manual PFIFO-style GR doorbell before runlist submit.
-        // Trial197 snapshot: after Phase B, CURRENT_CTX/NEW_CTX both held
-        // inst with valid clear and hub was asleep (UC_CTRL=0x20) — PFIFO
-        // never set NEW_CTX valid, so hub ctxsw no-ops. Set NEW_CTX =
-        // inst|valid and pulse INTR_TRIGGER bit8 (0x409000=0x100), the
-        // same trigger nouveau generate uses for unload, then poll
-        // CURRENT_CTX valid (hub load completion). Notes 0x4c470690+.
-        {
-            let inst_words = ((inst >> 12) as u32) & 0x0fff_ffff;
-            self.wr32(0x409b04, 0x8000_0000 | inst_words);
-            self.wr32(0x409000, 0x100);
-            self.flush_bus();
-            let mut db_poll = 0u32;
-            let mut db_cur = 0u32;
-            while db_poll < 200 {
-                db_cur = self.rd32(0x409b00);
-                if db_cur & 0x8000_0000 != 0 {
-                    break;
-                }
-                db_poll += 1;
-                unsafe { nv_rs_os_busy_us(1000) };
-            }
-            unsafe {
-                nv_rs_bringup_note(self.pci, 0x4c47_0690, self.rd32(0x409b04));
-                nv_rs_bringup_note(self.pci, 0x4c47_0691, db_cur);
-                nv_rs_bringup_note(self.pci, 0x4c47_0692, db_poll);
-                nv_rs_bringup_note(self.pci, 0x4c47_0693, self.rd32(0x409814));
-                nv_rs_bringup_note(self.pci, 0x4c47_0694, self.rd32(0x409400));
-                nv_rs_bringup_note(self.pci, 0x4c47_0695, self.rd32(0x409008));
-            }
-        }
+        // Trial211: no manual doorbell here — the production
+        // runlist_submit hook (legacy_gr_bind_ectx + NEW_CTX preset,
+        // notes 0x4c470700+) is now the single preset path, exactly as
+        // production channels experience it. (Trial198 proved the
+        // manual preset sequence; trial210 showed double-preset races.)
         let rl_status = self
             .uvm_submit_ce_runlist(0, &[(TSG as u16, CHID as u16, inst, userd)])
             .0;
