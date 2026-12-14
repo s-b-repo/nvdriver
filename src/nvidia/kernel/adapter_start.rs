@@ -1850,14 +1850,23 @@ fn vbios_rd(ctx: &VbiosInitCtx, guard: &mut LockedGpuRegisters, reg: u32) -> u32
 }
 fn vbios_wr(ctx: &VbiosInitCtx, guard: &mut LockedGpuRegisters, reg: u32, val: u32) {
     if vbios_exec_on(ctx) {
-        let _ = guard.write(vbios_mangle(reg), val);
+        let r = vbios_mangle(reg);
+        // Never let a POST script drop PMC HOST (bit0) or GR (bit12)
+        // enables: an all-ones re-enable afterwards is a GR-domain
+        // reset edge that stops a running FECS hub (trial209).
+        let val = if r == 0x200 { val | 0x1001 } else { val };
+        let _ = guard.write(r, val);
     }
 }
 fn vbios_mask(ctx: &VbiosInitCtx, guard: &mut LockedGpuRegisters, reg: u32, mask: u32, val: u32) {
     if vbios_exec_on(ctx) {
         let r = vbios_mangle(reg);
         if let Ok(old) = guard.read(r) {
-            let _ = guard.write(r, (old & !mask) | val);
+            let mut v = (old & !mask) | val;
+            if r == 0x200 {
+                v |= 0x1001;
+            }
+            let _ = guard.write(r, v);
         }
     }
 }
@@ -1969,7 +1978,7 @@ fn vbios_exec(
                 let reg = rd32(1);
                 let mut val = rd32(5);
                 if reg == 0x200 {
-                    val |= 1;
+                    val |= 0x1001;
                 }
                 vbios_wr(ctx, guard, reg, val);
                 offset += 9;
@@ -4250,7 +4259,32 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
                                             {
                                                 let mut guard = lease.lock_register_io()?;
                                                 let pci_tok = guard.pci_token();
-                                                let _ = guard.write(0x0000_0200, 0xffff_ffff);
+                                                // POST scripts are one-time devinit
+                                                // (nouveau nvbios_post at load).
+                                                // Replaying them on every open
+                                                // resets the GR domain mid-script
+                                                // (PMC bit12 dropped, then the
+                                                // all-ones re-enable at the second
+                                                // PMC write is a reset edge that
+                                                // stops a running FECS hub).
+                                                use core::sync::atomic::{
+                                                    AtomicBool, Ordering,
+                                                };
+                                                static POST_DONE: AtomicBool =
+                                                    AtomicBool::new(false);
+                                                let run_post =
+                                                    !POST_DONE.swap(true, Ordering::SeqCst);
+                                                unsafe {
+                                                    nv_rs_bringup_note(
+                                                        pci_tok,
+                                                        0x4c47_06be,
+                                                        run_post as u32,
+                                                    );
+                                                }
+                                                if run_post {
+                                                    let _ =
+                                                        guard.write(0x0000_0200, 0xffff_ffff);
+                                                }
                                                 let strap_raw =
                                                     guard.read(0x0010_1000).unwrap_or(0);
                                                 // Memory token record dump for group-count audit.
@@ -4295,7 +4329,9 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
                                                         group_count,
                                                     );
                                                 }
-                                                if let Some(init_tok3) = init {
+                                                if let Some(init_tok3) =
+                                                    if run_post { init } else { None }
+                                                {
                                                     let ib = init_tok3.data_ptr as usize;
                                                     let mut ctx = VbiosInitCtx {
                                                         script_table: vbios_rd16(data, ib),

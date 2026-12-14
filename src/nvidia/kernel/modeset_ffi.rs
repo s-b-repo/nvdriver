@@ -77,6 +77,7 @@ static NVOS61_VBLANK_INFLIGHT: [AtomicU32; MAX_NVOS61_VBLANK_CBS] =
 fn arch_family_from_boot0(boot0: u32) -> nv_rs_core::gpu::chip_arch::ArchFamily {
     use nv_rs_core::gpu::chip_arch::ArchFamily;
     match (boot0 >> 20) & 0x1ff {
+        0x100..=0x10f => ArchFamily::Kepler,
         0x110..=0x11f => ArchFamily::Maxwell1,
         0x120..=0x12f => ArchFamily::Maxwell2,
         0x130..=0x13f => ArchFamily::Pascal,
@@ -119,6 +120,13 @@ pub(crate) unsafe fn configure_live_display(boot0: u32, opt_display_fuse: u32) {
             return;
         }
         let family = arch_family_from_boot0(boot0);
+        // Kepler has no display class IDs in the 580 tables
+        // (DisplayProfile::for_family(Kepler) is all-zero by design);
+        // configuring the synthetic engine would mislabel GK208 as
+        // Volta with invented heads. Stay headless (tier 0, trial209).
+        if family == nv_rs_core::gpu::chip_arch::ArchFamily::Kepler {
+            return;
+        }
         // Standard 4-head NVDisplay configuration (Titan V / Quadro GV100 / Turing-Blackwell desktop).
         disp_mut().configure_display(family, 4, 0xff, 0x0f, &[]);
     }
