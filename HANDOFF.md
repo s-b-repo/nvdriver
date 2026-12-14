@@ -1384,3 +1384,18 @@ GR golden generation, cleanup of self-test diagnostic dumps.
   only). 2095 workspace tests pass.
 - Working tree clean on pr972; latest trial181: CE memcpy +
   UVM probe all green.
+
+### Update 2026-12-14 (trials 184-195)
+
+- GR mmio packs (113) + grctx packs (223) extracted/verified and
+  executed in adapter. Host-side golden buffer generation added
+  (`gk208_ctx_values.rs`: csdata-ordered values at ctx+0x08, header
+  count=0/mmio_va>>8, empty mmio page mapped in GR self-test).
+- FECS mailbox methods (bind 0x03, save 0x09, ctxsw start 0x39) are
+  never serviced by the hub on GK208 in our setup — with or without
+  ctxsw_reset, IRQ unmask, or a PFIFO-loaded instance. GR ctx-load
+  stalls identically. Next step is REA of hub fuc ih/main path
+  (what the hub waits on after init before servicing methods):
+  candidates are GPCCS-ready internal doorbell and PFIFO ctxsw
+  segment valid (0x409b04 bit31). GR self-test disabled in
+  activation (kept); CE/UVM/validate all green.
