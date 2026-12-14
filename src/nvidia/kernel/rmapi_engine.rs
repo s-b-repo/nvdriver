@@ -4388,6 +4388,12 @@ impl LiveEngine {
             nv_rs_bringup_note(self.pci, 0x4c47_068c, self.rd32(0x400708));
             nv_rs_bringup_note(self.pci, 0x4c47_068d, self.rd32(0x400110));
             nv_rs_bringup_note(self.pci, 0x4c47_068e, self.rd32(0x400100));
+            nv_rs_bringup_note(self.pci, 0x4c47_0696, self.pramin_read32(userd + 0x88));
+            nv_rs_bringup_note(self.pci, 0x4c47_0697, self.pramin_read32(userd + 0x8c));
+            nv_rs_bringup_note(self.pci, 0x4c47_0698, self.pramin_read32(ring));
+            nv_rs_bringup_note(self.pci, 0x4c47_0699, self.pramin_read32(ring + 4));
+            nv_rs_bringup_note(self.pci, 0x4c47_069a, self.pramin_read32(pb));
+            nv_rs_bringup_note(self.pci, 0x4c47_069b, self.pramin_read32(pb + 4));
         }
         unsafe {
             nv_rs_bringup_note(self.pci, 0x4c47_0a00, self.pramin_read32(ring + 0x2000));
