@@ -3088,7 +3088,18 @@ fn boot_maxwell_pascal_pre_gsp_inner(
             use core::sync::atomic::{AtomicBool, AtomicU32, Ordering};
             static FECS_BOOTED: AtomicBool = AtomicBool::new(false);
             static GK208_HUB_SIZE: AtomicU32 = AtomicU32::new(0);
-            if FECS_BOOTED.swap(true, Ordering::SeqCst) {
+            // Trial207: hub CPU stops between activations (UC_CTRL
+            // STOPPED bit4 set, INTR_EN/mailbox0 cleared by the stop)
+            // even though it survives GR selftest teardown. Re-boot
+            // the hub whenever it is stopped, not only once per load.
+            let hub_stopped = match guard.read(0x409100) {
+                Ok(v) => v & 0x10 != 0,
+                Err(_) => true,
+            };
+            unsafe {
+                nv_rs_bringup_note(pci, 0x4c47_06bd, hub_stopped as u32);
+            }
+            if FECS_BOOTED.swap(true, Ordering::SeqCst) && !hub_stopped {
                 // already booted this load; reuse the cached hub size
                 gk208_hub_size = GK208_HUB_SIZE.load(Ordering::SeqCst);
             } else {
