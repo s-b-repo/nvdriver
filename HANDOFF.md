@@ -1482,3 +1482,49 @@ GR golden generation, cleanup of self-test diagnostic dumps.
   470 REA) while nouveau-derived golden/FE uses B (0xa197/0xa1c0)
   — reconcile before wiring production GR channels;
   (c) display modeset still deferred by design.
+
+### Update 2026-12-14 (trials 209-228): production GR path works from userspace
+
+Six-subagent audit (production GR path, A/B classes, hub stop,
+UVM/CE gaps, display feasibility, probe design) + implementation:
+
+- **Trial209 (a6eb8db4)**: hub-stop root cause confirmed — VBIOS
+  POST scripts replayed on every open dropped PMC GR bit12 then
+  all-ones re-enable reset the domain. POST replay now once per
+  load (note `0x4c4706be`); `vbios_wr/mask` force PMC bits
+  `0x1001`. Hub survives re-open with no re-boot (trial208
+  re-boot retained as safety net). Display tier-0: Kepler no
+  longer mislabelled Volta in modeset_ffi (headless by design;
+  internal panel is Intel's on this Optimus laptop).
+- **Classes (84fb0693)**: GK208 GR/compute -> KEPLER_B
+  `0xa197/0xa1c0` in legacy profile, `arch_classes` impl-8 arm,
+  UVM tuple; `0xa06f/0xa0b5` stay. Channel recognition + alloc
+  dispatch add Kepler 3D/compute/copy; internal BAR1 USERD for
+  `0xa06f` when `hUserdMemory==0`.
+- **Production GR hook (99893495, trial210)**: GK208 globals
+  (bundle/pagepool/attrib CBs + 18-pair patch page) at legacy
+  activation; per-clone header rewrite; `legacy_gr_bind_ectx`
+  (clone cache, map clone+CBs+patch into channel root at
+  GOLDEN_*_VA via v1 `uvm_map_range`, `inst+0x210`, RAMFC words
+  `+0x30/94/ac/b8/fc` per nouveau gk104, PDB VA-limit expansion)
+  + NEW_CTX preset in `runlist_submit` (first channel, runlist 0).
+- **MMU-v1 UVM sysmem tree (c8bf7c4d, trial213)**: `SysmemPageTree`
+  v1 mode for GK208 (VRAM dual-PDE root, `2048/false` directory
+  commit, PTE install via proven v1 walk, v1 unmap). C-side
+  `pascal_userd_gpu` extended to Kepler/Maxwell pool arches so
+  `MAP_MEMORY(channel)` USERD route works (116019b0).
+- **Trial227/228: userspace GR execution WON.** `~/probe_gr.py`
+  (RMAPI channel + `REGISTER_CHANNEL` + `SCHEDULE` + sysmem ring
+  external map + internal-pool USERD doorbell + PB
+  `SET_OBJECT(0xa197)` + report sem): **sem lands in 1 ms**
+  through the production path; self-tests and `probe_map.py`
+  regression all green in the same load. Trial scripts
+  `~/gk208_trial209..228.sh`, captures in `~/gk208-capture/`.
+- Remaining: multi-TSG runlists (hook presets first channel
+  only); UVM managed fault-in end-to-end (fault-buffer REA for
+  GK208 still open; eager/migrate paths now have correct v1
+  trees); userspace CE copy via stock-UVM FFI bridge (GV100-
+  shaped; RMAPI copy-class route untested); display tier-1 DCB
+  enumeration (read-only) not yet done. Offline gates green:
+  cargo test 2076 passed, clippy/fmt clean, module gate
+  passed:true stack 1016.
