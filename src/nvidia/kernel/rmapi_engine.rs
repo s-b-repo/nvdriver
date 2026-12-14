@@ -1310,6 +1310,10 @@ impl LiveEngine {
             nv_rs_bringup_note(self.pci, 0x4c47_0719, self.rd32(0x409814));
             nv_rs_bringup_note(self.pci, 0x4c47_071a, self.rd32(0x2640));
             nv_rs_bringup_note(self.pci, 0x4c47_071b, self.rd32(0x2100));
+            nv_rs_bringup_note(self.pci, 0x4c47_071c, self.rd32(0x409400));
+            nv_rs_bringup_note(self.pci, 0x4c47_071d, self.rd32(0x409714));
+            nv_rs_bringup_note(self.pci, 0x4c47_071e, self.rd32(0x409420));
+            nv_rs_bringup_note(self.pci, 0x4c47_071f, self.rd32(0x409100));
         }
     }
 
