@@ -149,12 +149,14 @@ impl GpuProperties {
 
     /// Architecture-aware UVM parent-GPU properties (`uvm_maxwell.c`, `uvm_pascal.c`,
     /// `uvm_volta.c`): Pascal (`0x130`) supports replayable faults without scoped atomics,
-    /// Maxwell (`0x110`/`0x120`) supports neither, and Volta+ (`0x140` GV100, `0x150`
-    /// GV11B Xavier, or unknown `0`) supports both.
+    /// Maxwell (`0x110`/`0x120`) supports neither, Kepler (`0x100`, GK208) supports
+    /// neither (stock UVM has no GK1xx fault-buffer HAL entry; `0xb069` starts at
+    /// Pascal), and Volta+ (`0x140` GV100, `0x150` GV11B Xavier, or unknown `0`)
+    /// supports both.
     pub const fn for_arch(id: u8, uuid: [u8; 16], arch: u32) -> Self {
         let mut props = Self::volta(id, uuid);
         match arch {
-            0x110 | 0x120 => {
+            0x100 | 0x110 | 0x120 => {
                 props.scoped_atomics_supported = false;
                 props.replayable_faults_supported = false;
             }

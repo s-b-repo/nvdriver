@@ -4169,6 +4169,12 @@ fn gv11b_dma_bits_and_volta_properties() {
     assert_eq!(props.max_channel_va, 1 << 40);
     assert!(props.scoped_atomics_supported);
     assert!(props.replayable_faults_supported);
+
+    // GK208 (Kepler, arch 0x100): no replayable fault buffer and no
+    // scoped atomics in stock UVM (Maxwell semantics, trial230 REA).
+    let props = GpuProperties::for_arch(0, UUID_A, 0x100);
+    assert!(!props.scoped_atomics_supported);
+    assert!(!props.replayable_faults_supported);
 }
 
 /// nvidia_rs dma-buf export by GPU address: an external mapping remembers the RM memory object behind it.
