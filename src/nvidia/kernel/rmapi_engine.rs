@@ -7690,7 +7690,22 @@ impl LiveEnginePool {
         is_video: bool,
     ) -> bool {
         match self.by_gpu_mut(gpu_id) {
-            Some(eng) => eng.uvm_map_range(root, root, va, phys, 0x1000, is_video).is_some(),
+            Some(eng) => {
+                let ok = eng.uvm_map_range(root, root, va, phys, 0x1000, is_video).is_some();
+                if !ok {
+                    unsafe {
+                        nv_rs_bringup_note(eng.pci, 0x4c47_0706, va as u32);
+                        nv_rs_bringup_note(eng.pci, 0x4c47_0707, phys as u32);
+                        nv_rs_bringup_note(eng.pci, 0x4c47_0708, root as u32);
+                        nv_rs_bringup_note(
+                            eng.pci,
+                            0x4c47_0709,
+                            is_video as u32 | (eng.vram_cursor as u32) << 8,
+                        );
+                    }
+                }
+                ok
+            }
             None => false,
         }
     }
