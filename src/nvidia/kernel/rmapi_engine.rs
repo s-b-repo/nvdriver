@@ -4316,6 +4316,35 @@ impl LiveEngine {
             }
         }
         stage = if won { 10 } else { 9 };
+        // Trial197: hub/FECS state snapshot before teardown. Trial196
+        // showed Phase A bind+save work on first open but the second
+        // activation's bind times out, i.e. hub main appears wedged in
+        // the Phase B PFIFO ctxsw load. IDLE_STATUS/SIGNAL/MMCTX regs
+        // say where. Notes 0x4c470670+.
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0670, self.rd32(0x409400));
+            nv_rs_bringup_note(self.pci, 0x4c47_0671, self.rd32(0x409800));
+            nv_rs_bringup_note(self.pci, 0x4c47_0672, self.rd32(0x409b00));
+            nv_rs_bringup_note(self.pci, 0x4c47_0673, self.rd32(0x409b04));
+            nv_rs_bringup_note(self.pci, 0x4c47_0674, self.rd32(0x409814));
+            nv_rs_bringup_note(self.pci, 0x4c47_0675, self.rd32(0x409c18));
+            nv_rs_bringup_note(self.pci, 0x4c47_0676, self.rd32(0x409008));
+            nv_rs_bringup_note(self.pci, 0x4c47_0677, self.rd32(0x409018));
+            nv_rs_bringup_note(self.pci, 0x4c47_0678, self.rd32(0x409100));
+            nv_rs_bringup_note(self.pci, 0x4c47_0679, self.rd32(0x409104));
+            nv_rs_bringup_note(self.pci, 0x4c47_067a, self.rd32(0x409714));
+            nv_rs_bringup_note(self.pci, 0x4c47_067b, self.rd32(0x409720));
+            nv_rs_bringup_note(self.pci, 0x4c47_067c, self.rd32(0x409728));
+            nv_rs_bringup_note(self.pci, 0x4c47_067d, self.rd32(0x409924));
+            nv_rs_bringup_note(self.pci, 0x4c47_067e, self.rd32(0x502400));
+            nv_rs_bringup_note(self.pci, 0x4c47_067f, self.rd32(0x502800));
+            nv_rs_bringup_note(self.pci, 0x4c47_0682, self.rd32(0x409420));
+            nv_rs_bringup_note(self.pci, 0x4c47_0683, self.rd32(0x409880));
+            nv_rs_bringup_note(self.pci, 0x4c47_0684, self.rd32(0x400700));
+            nv_rs_bringup_note(self.pci, 0x4c47_0685, self.rd32(0x40060c));
+            nv_rs_bringup_note(self.pci, 0x4c47_0686, self.rd32(0x409c00));
+            nv_rs_bringup_note(self.pci, 0x4c47_0687, self.rd32(0x409604));
+        }
         unsafe {
             nv_rs_bringup_note(self.pci, 0x4c47_0a00, self.pramin_read32(ring + 0x2000));
             nv_rs_bringup_note(self.pci, 0x4c47_0a01, stage);

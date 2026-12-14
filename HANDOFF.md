@@ -1403,3 +1403,31 @@ GR golden generation, cleanup of self-test diagnostic dumps.
   candidates are GPCCS-ready internal doorbell and PFIFO ctxsw
   segment valid (0x409b04 bit31). GR self-test disabled in
   activation (kept); CE/UVM/validate all green.
+
+### Update 2026-12-14 (trial196, commit aec5ce43): hub REA decoded, bind+save work
+
+- Disassembled `hubgk208.fuc5` with envydis (`-m falcon -V fuc5`, labels
+  from the nouveau header; our arrays verified byte-identical). I-space
+  addresses are `byte_offset << 6` (rnndb falcon/ctxctl.xml): FIFO_DATA
+  0x64, INTR 0x08, SIGNAL 0x400, CC_SCRATCH 0x800 (+SET 0x8c0), MEM_BASE
+  0xa04/MEM_CMD 0xa10, CURRENT_CTX 0xb00/NEW_CTX 0xb04, INTR_UP 0xc18+.
+- Hub `main` dequeues only **FIFO cmds 1=ctx_chan, 2=save, 0x4001=ctxsw**
+  (from `ih`: FIFO_DATA intr bit2 queues FIFO_CMD/FIFO_DATA; ctxsw pulse
+  bit8 queues 0x4001; firmware-method trap bit10 reads GR method regs).
+  Methods 0x03/0x09/0x10/0x21/0x39 are signed-firmware WRCMDs the int hub
+  never acks — that was the trials 184-195 timeouts. Adapter no longer
+  pushes 0x10/0x09 for GK208 (size from `0x409804` only, as nouveau int).
+- **Phase A works (first open)**: nouveau `gf100_grctx_generate` int
+  sequence (FE force-on, `0x409614` fecs reset, FE auto, SCC RAM, WRCMD
+  1 bind) serviced instantly: mailbox0 cleared by push, `0x409b00`
+  = `0x8007ca8e` at poll 0, no hub error. Packs via MMIO + unload-save
+  trigger (`0x409b04` bit31 clear + `0x409000=0x100`) also instant;
+  hub save wrote real values into the golden buffer (`+0x100`:
+  host `0xa140` -> saved `0x0b040a0b`), mailbox0 restored ready.
+- **Second activation in same load wedges**: mailbox0=0 at Phase A
+  entry, bind polls 2000ms timeout, falcon INTR bit8 stays pending.
+  Working hypothesis: Phase B's PFIFO ctxsw load (still stage 9, sem
+  never lands) leaves hub `main` stuck inside `ctx_xfer` load, so the
+  next bind queues but never executes. Trial197 snapshots hub state
+  (SIGNAL/IDLE_STATUS/MMCTX_CTRL/UC_CTRL/GPCCS) after the Phase B
+  poll, before teardown (notes `0x4c470670+`).
