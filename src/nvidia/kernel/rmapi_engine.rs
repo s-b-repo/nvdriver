@@ -3019,6 +3019,16 @@ impl LiveEngine {
         {
             return false;
         }
+        // GK208 RAMFC words the production Maxwell image leaves at
+        // GM107-stub values but nouveau gk104_chan_ramfc_write sets
+        // and the GR self-test overwrites (trial222 dump): +0x30,
+        // +0x94 devm, +0xac subctx mask, +0xb8 engine mask, +0xfc.
+        self.pramin_write32(inst + 0x30, 0xffff_f902);
+        self.pramin_write32(inst + 0x94, 0x3000_0fff);
+        let ramfc_ac0 = self.pramin_read32(inst + 0xac);
+        self.pramin_write32(inst + 0xac, ramfc_ac0 | 0x1f);
+        self.pramin_write32(inst + 0xb8, 0xf800_0000);
+        self.pramin_write32(inst + 0xfc, 0x1000_0010);
         self.pramin_write32(
             inst + 0x210,
             ((GOLDEN_CTX_VA as u32) & !0xfff) | 4,
