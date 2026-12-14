@@ -4054,15 +4054,6 @@ impl LiveEngine {
         }
     }
 
-    /// GK208 (Kepler) kernel CE self-test through the real UVM CE path
-    /// with a VRAM ring and BAR1-pool USERD slot: `uvm_create_vas` +
-    /// `uvm_map_range` (mmu_v1 small PTs) + `uvm_bind_ce_channel`, then
-    /// the GK110/GK104 bind sequence (nouveau gk208_fifo: CCSR runlist
-    /// bits before bind_inst, start 0x400) with GK104 RAMFC fields, CE0
-    /// runlist 4 submit, one pushbuffer (`SET_OBJECT(0xA0B5)` + 1-word
-    /// semaphore release), BAR1-pool GP_PUT doorbell, semaphore poll,
-    /// real teardown phases. Notes 0x4c47_0130..0x137.
-    #[inline(never)]
     /// GK208 GR-runlist HOST-semaphore discriminator test (trial153):
     /// same bind/runlist machinery as the CE self-test but on GR runlist
     /// 0 with a HOST-only pushbuffer. Notes 0x4c470a00+.
@@ -4213,6 +4204,15 @@ impl LiveEngine {
         self.flush_bus();
     }
 
+    /// GK208 (Kepler) kernel CE self-test through the real UVM CE path
+    /// with a VRAM ring and BAR1-pool USERD slot: `uvm_create_vas` +
+    /// `uvm_map_range` (mmu_v1 small PTs) + `uvm_bind_ce_channel`, then
+    /// the GK110/GK104 bind sequence (nouveau gk208_fifo: CCSR runlist
+    /// bits before bind_inst, start 0x400) with GK104 RAMFC fields, CE0
+    /// runlist 4 submit, one pushbuffer (`SET_OBJECT(0xA0B5)` + 1-word
+    /// semaphore release), BAR1-pool GP_PUT doorbell, semaphore poll,
+    /// real teardown phases. Notes 0x4c47_0130..0x137.
+    #[inline(never)]
     fn kepler_ce_selftest(&mut self) {
         use nv_rs_core::gpu::gv100_ce_scrub as ce;
         const VA: u64 = 0x1_0000_0000;
@@ -4391,51 +4391,52 @@ impl LiveEngine {
         // Virtual-addressed form (core uvm pushbuffer shape): OFFSET_IN
         // inc4 (src hi/lo, dst hi/lo), LINE_LENGTH_IN, LAUNCH_DMA
         // memcopy-pipelined, then CE semaphore release.
-        let mut memcpy_stage = 0u32;
         if won {
             const SEQ2: u32 = 0x4b45_5032;
-            if let (Some(src), Some(dst)) = (self.alloc_vram(0x1000, 0x1000), self.alloc_vram(0x1000, 0x1000)) {
-                for i in 0..256u64 {
-                    self.pramin_write32(src + i * 4, 0xc0ff_ee00 | (i as u32));
+            const COPY_BYTES: u64 = 0x1000;
+            const COPY_WORDS: u64 = COPY_BYTES / 4;
+            if let (Some(src), Some(dst)) = (
+                self.alloc_vram(COPY_BYTES, COPY_BYTES),
+                self.alloc_vram(COPY_BYTES, COPY_BYTES),
+            ) {
+                for i in 0..COPY_WORDS {
+                    self.pramin_write32(src + i * 4, 0xc0ff_ee00 ^ i as u32);
                 }
-                self.pramin_zero(dst, 0x1000);
+                self.pramin_zero(dst, COPY_BYTES);
                 let src_va = VA + 0x3000;
                 let dst_va = VA + 0x4000;
-                let mapped_src = self.uvm_map_range(root, root, src_va, src, 0x1000, true).is_some();
-                let mapped_dst = self.uvm_map_range(root, root, dst_va, dst, 0x1000, true).is_some();
+                let mapped_src = self
+                    .uvm_map_range(root, root, src_va, src, COPY_BYTES, true)
+                    .is_some();
+                let mapped_dst = self
+                    .uvm_map_range(root, root, dst_va, dst, COPY_BYTES, true)
+                    .is_some();
                 let pb2 = ring + 0x1800;
                 self.pramin_zero(pb2, 0x200);
-                // MaybeUninit buffer: encoder writes before we read; a
-                // zero-initialized array would emit a banned memset call.
-                let mut words_uninit = core::mem::MaybeUninit::<[u32; 32]>::uninit();
-                let words = unsafe { &mut *words_uninit.as_mut_ptr() };
-                let mut nwords = 0usize;
-                let mut push = |words: &mut [u32], w: u32| {
-                    words[nwords] = w;
-                    nwords += 1;
-                };
-                push(words, ce::method_inc(4, 0x400, 4));
-                push(words, (src_va >> 32) as u32);
-                push(words, src_va as u32);
-                push(words, (dst_va >> 32) as u32);
-                push(words, dst_va as u32);
-                push(words, ce::method_inc(4, 0x418, 1));
-                push(words, 0x1000);
-                push(words, ce::method_inc(4, 0x300, 1));
-                push(words, 0x0000_0185);
-                push(words, ce::method_inc(4, 0x240, 3));
-                push(words, ((sem_va >> 32) as u32) & 0x1_ffff);
-                push(words, sem_va as u32);
-                push(words, SEQ2);
-                push(words, ce::method_inc(4, 0x300, 1));
-                push(words, 0x0000_000c);
+                let words = [
+                    ce::method_inc(4, 0x400, 4),
+                    (src_va >> 32) as u32,
+                    src_va as u32,
+                    (dst_va >> 32) as u32,
+                    dst_va as u32,
+                    ce::method_inc(4, 0x418, 1),
+                    COPY_BYTES as u32,
+                    ce::method_inc(4, 0x300, 1),
+                    0x0000_0185,
+                    ce::method_inc(4, 0x240, 3),
+                    ((sem_va >> 32) as u32) & 0x1_ffff,
+                    sem_va as u32,
+                    SEQ2,
+                    ce::method_inc(4, 0x300, 1),
+                    0x0000_000c,
+                ];
                 // No HOST backup (trial162): CE semaphore alone signals
                 // completion, as in PB1.
                 if mapped_src && mapped_dst {
-                    for i in 0..nwords {
-                        self.pramin_write32(pb2 + (i as u64) * 4, words[i]);
+                    for (i, word) in words.iter().copied().enumerate() {
+                        self.pramin_write32(pb2 + (i as u64) * 4, word);
                     }
-                    let gp2 = ce::encode_gpfifo_entry(VA + 0x1800, nwords as u32);
+                    let gp2 = ce::encode_gpfifo_entry(VA + 0x1800, words.len() as u32);
                     self.pramin_write32(ring + 8, gp2[0]);
                     self.pramin_write32(ring + 12, gp2[1]);
                     self.flush_bus();
@@ -4477,13 +4478,13 @@ impl LiveEngine {
                     }
                     let mut mismatches = 0u32;
                     if done {
-                        for i in 0..256u64 {
-                            if self.pramin_read32(dst + i * 4) != (0xc0ff_ee00 | (i as u32)) {
+                        for i in 0..COPY_WORDS {
+                            if self.pramin_read32(dst + i * 4) != (0xc0ff_ee00 ^ i as u32) {
                                 mismatches += 1;
                             }
                         }
                     }
-                    memcpy_stage = if done && mismatches == 0 { 10 } else { 9 };
+                    let memcpy_stage = if done && mismatches == 0 { 10 } else { 9 };
                     unsafe {
                         nv_rs_bringup_note(self.pci, 0x4c47_0a20, self.pramin_read32(ring + 0x2000));
                         nv_rs_bringup_note(self.pci, 0x4c47_0a21, memcpy_stage);
@@ -4493,6 +4494,11 @@ impl LiveEngine {
                         nv_rs_bringup_note(self.pci, 0x4c47_0a2e, self.pramin_read32(dst + 0x100));
                         nv_rs_bringup_note(self.pci, 0x4c47_0a2f, self.pramin_read32(src + 0xffc));
                         nv_rs_bringup_note(self.pci, 0x4c47_0a24, mismatches);
+                        nv_rs_bringup_note(
+                            self.pci,
+                            0x4c47_0a30,
+                            if done { COPY_BYTES as u32 } else { 0 },
+                        );
                         nv_rs_bringup_note(self.pci, 0x4c47_0a25, src as u32);
                         nv_rs_bringup_note(self.pci, 0x4c47_0a26, dst as u32);
                         nv_rs_bringup_note(self.pci, 0x4c47_0a27, self.rd32(0x104908));
@@ -4504,7 +4510,6 @@ impl LiveEngine {
                     }
                 }
             }
-            let _ = memcpy_stage;
         }
         stage = if won { 10 } else { 9 };
         unsafe {

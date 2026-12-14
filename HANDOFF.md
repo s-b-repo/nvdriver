@@ -1197,6 +1197,8 @@ revisions and may be superseded by later entries in the same file.
 
 ## 12. GK208 (GeForce GT 740M) experimental bring-up — status snapshot (2026-12-13)
 
+The [laptop runbook](docs/GPU_BRINGUP_GUIDE.md#8-gk208m-gt-740m-laptop-runbook) records the 2026-12-14 host baseline and the checks for restoring daily-use graphics. The original snapshot and later trial history follow.
+
 Experimental, uncommitted working tree on branch `pr972` in `~/nvdriver-pr972`
 (28 files changed). Full live evidence: `~/gk208-capture/RUN-REPORT-v3.md`
 (trials 1-129, `probe-trial*.txt` / `dmesg-trial*.txt`). Host: Toshiba Satellite
@@ -1321,8 +1323,9 @@ through the production UVM path. Trial helper scripts:
 `uvm_bind_ce_channel` never wrote it. Fixed in production builder
 (trial155). CE DtoD memcpy verified end-to-end (trial162):
 SET_OBJECT(0xa0b5) + virtual OFFSET_IN/LINE_LENGTH/LAUNCH_DMA(0x185)
-+ CE semaphore release copies 4KiB pattern correctly; semaphore
-SEQ2 lands with no HOST backup. (HOST tail in PB1 blocked CE
++ CE semaphore release submitted a 4 KiB copy. SEQ2 arrived and
+all 256 checked words matched. The remaining 3 KiB had no initialized
+pattern or full readback check. (HOST tail in PB1 blocked CE
 PBENTRY ack and GP entry #2 fetch — removed.)
 
 **UVM external mapping works** (trial165/166): CREATE_EXTERNAL_RANGE
@@ -1363,9 +1366,10 @@ GR golden generation, cleanup of self-test diagnostic dumps.
   guest + guest_iommu QEMU steps pass). Live step passes standalone
   via password-file sudo. fmt/clippy -D warnings clean; guest EDU
   build fixed (gk208_pmu_fw mod + nv_rs_rom_acpi_read stub).
-- Known cosmetic artifact: pramin_read32(dst+0xffc) reads 0 at note
-  time while the mismatch counter (same accessor, earlier) sees the
-  copied pattern — PRAMIN page-tail window quirk, not CE.
+- The old test checked offsets `0x000` through `0x3fc`. The zero notes
+  at `src+0xffc` and `dst+0xffc` were outside the initialized source
+  pattern and the verified destination range. The available logs give
+  no evidence of a PRAMIN page-tail quirk.
 
 ### Update 2026-12-14 (trials 175-181)
 

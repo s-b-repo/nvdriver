@@ -366,31 +366,153 @@ See [docs/PARITY_AND_UNLOCKS.md](PARITY_AND_UNLOCKS.md) and [docs/REPLAY_TESTING
 
 ---
 
-## 8. GK208M (GT 740M) laptop runbook (experimental, 2026-12-13)
+## 8. GK208M (GT 740M) laptop runbook
 
-Host: Toshiba Satellite L50-A0329 (Intel HD4600 primary display, Debian 13,
-kernel `6.12.121+deb13-amd64`). NVIDIA GK208M `10de:1292` is secondary;
-nouveau is blacklisted at boot (`/etc/modprobe.d/nvdriver-gk208.conf` +
-initramfs) so **no driver binds by default** — never live-unbind nouveau
-(it hangs/UAFs; recovery is a user-run reboot).
+### Debian desktop and gaming
 
-Trial pattern (all hardware commands `timeout`-guarded, foreground):
+On 2026-12-14 the Toshiba Satellite L50-A0329 ran Debian 13, Linux
+`6.12.121+deb13-amd64`, and Mesa `25.0.7`. OpenGL reported accelerated Intel
+HD 4600. Vulkan reported the Intel GPU and the llvmpipe CPU device. The
+GT 740M (`10de:1292`, `0000:01:00.0`) had no bound driver.
+`/etc/modprobe.d/nvdriver-gk208.conf` contained both `blacklist nouveau`
+and `options nouveau modeset=0` for experimental bring-up. The latter
+also disables Nouveau when the module is requested by name.
+
+From a desktop terminal, move the experimental config out of modprobe's search
+path and rebuild the current initramfs. Save your work and reboot from the desktop
+before testing Nouveau. Keep the Intel adapter as the desktop GPU. If the active
+NVIDIA driver already owns the PCI function, switch drivers across a reboot.
 
 ```sh
-make modules   # in ~/nvdriver-pr972; gate must pass (stack <= 1024)
-sudo cp kernel-open/nvidia_rs.ko /lib/modules/$(uname -r)/updates/nvdriver/
-sudo depmod -a $(uname -r)
-timeout -k 5 60 sudo insmod /lib/modules/$(uname -r)/updates/nvdriver/nvidia_rs.ko \
-  pci_target=0000:01:00.0 hardware_inventory=1
-timeout -k 15 180 python3 ~/probe_device.py   # RMAPI/UVM live probe
-dmesg > ~/gk208-capture/dmesg-trial<N>.txt    # bringup notes 0x4c47_xxxx
-timeout -k 5 30 sudo rmmod nvidia_rs
+sudo mv -i -- /etc/modprobe.d/nvdriver-gk208.conf /etc/modprobe.d/nvdriver-gk208.conf.disabled
+/usr/sbin/modprobe -c | grep -E '^(blacklist nouveau|options nouveau|install nouveau)\b'
+sudo update-initramfs -u -k "$(uname -r)"
 ```
 
-Key live checkpoints: `SCHEDULE (post-register-channel) status 0x0`,
-BAR1 pool publish note `0x4c470075 = 0x10000200`, FECS hub-ready note
-`0x4c470233`, FECS size note `0x4c470004` (real size vs `0x180000` default).
-Known stall: CE pushbuffer execution stops after `SET_OBJECT`
-(`PBENTRY` on PBDMA1, semaphore never lands) — see `HANDOFF.md` §12 and
-`~/gk208-capture/RUN-REPORT-v3.md` for the full evidence trail and rollback
-(remove the modprobe blacklist, `depmod -a`, `update-initramfs -u`, reboot).
+Review any remaining rule that blacklists Nouveau, sets its `modeset` to `0`,
+or suppresses the module before rebooting. To revert the boot profile, move the
+`.conf.disabled` file back to its original name and rebuild the current initramfs
+again. After reboot, verify the PCI binding and the offloaded OpenGL renderer in
+the graphical session.
+
+```sh
+lspci -nnk -s 01:00.0
+ls -l /dev/dri/by-path/
+timeout 15s glxinfo -B
+DRI_PRIME=pci-0000_01_00_0 timeout 15s glxinfo -B
+```
+
+The offloaded run should report an accelerated NVIDIA/Nouveau renderer (for
+example `NV108`). Intel, llvmpipe and softpipe indicate that the test used another
+renderer. For a native OpenGL Steam game, use
+`DRI_PRIME=pci-0000_01_00_0 %command%` in that game's launch options and confirm
+its renderer with the game or overlay. Start with a game already known to work
+on the Intel GPU so both adapters can run the same benchmark.
+[Mesa device selection](https://docs.mesa3d.org/envvars.html#envvar-DRI_PRIME).
+
+Kepler support in Mesa NVK starts at Mesa 25.2 with Vulkan 1.2. The local
+Trixie Backports package index offered Mesa `26.1.6-1~bpo13+1`; the simulation
+upgraded eight packages and removed none. Review the apt plan on the host
+before installing. Re-run both OpenGL checks after the upgrade.
+[Kepler NVK support](https://www.collabora.com/news-and-blog/news-and-events/mesa-25.2-brings-new-hardware-support-for-nouveau-users.html).
+
+```sh
+apt-get -s -t trixie-backports install mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libglx-mesa0
+sudo apt-get -t trixie-backports install mesa-vulkan-drivers libgl1-mesa-dri libegl-mesa0 libglx-mesa0
+DRI_PRIME='pci-0000_01_00_0!' timeout 15s vulkaninfo --summary
+```
+
+Require the GK208/NVK physical device in the output. `Vulkan Instance Version`
+reports the loader version. A game must fit the device API and extension limits.
+For example, current DXVK has requirements beyond Kepler's Vulkan 1.2.
+32-bit games need a matching 32-bit user-space graphics stack.
+[DXVK driver requirements](https://github.com/doitsujin/dxvk/wiki/Driver-support).
+
+### AI inference and performance checks
+
+Nouveau/NVK exposes Vulkan. Kepler CUDA is a legacy stack. NVIDIA lists the
+GT 740M in its legacy compute capability table, and Debian 13 removed the
+unmaintained R470 package. Use CPU inference as the baseline. Vulkan inference
+on this laptop remains to be verified with a Vulkan-enabled `llama.cpp` build
+and a small quantized GGUF that fits the available device memory. Check the device
+name in `--list-devices` and the offloaded layer count in the workload log.
+[NVIDIA legacy CUDA table](https://developer.nvidia.com/cuda/gpus/legacy),
+[Debian removal notice](https://lists.debian.org/debian-doc/2025/04/msg00016.html),
+[llama.cpp Vulkan build and selection](https://github.com/ggml-org/llama.cpp/blob/master/docs/build.md).
+
+Check `storageBuffer16BitAccess` in the full `vulkaninfo` output for the GK208.
+The current `llama.cpp` backend requires it for Vulkan device creation. Mesa
+26.1.6 NVK advertises it in source. This is a storage feature, and shader FP16
+arithmetic has a separate capability flag.
+[llama.cpp device checks](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-vulkan/ggml-vulkan.cpp),
+[Mesa 26.1.6 NVK features](https://github.com/chaotic-cx/mesa-mirror/blob/mesa-26.1.6/src/nouveau/vulkan/nvk_physical_device.c#L370).
+
+```sh
+DRI_PRIME='pci-0000_01_00_0!' llama-bench --list-devices
+llama-bench -m "$MODEL" --device none -ngl 0 -t 4 -p 128 -n 64 -r 1 -o json
+DRI_PRIME='pci-0000_01_00_0!' llama-bench -m "$MODEL" --device "$GPU_DEVICE" \
+  -ngl "$GPU_LAYERS" -t 4 -p 128 -n 64 -r 1 -o json
+```
+
+Set `MODEL` to the same local GGUF for both commands. Set `GPU_DEVICE` to the
+reported GK208 Vulkan device and start with a small positive `GPU_LAYERS`.
+Repeat the same fixed prompt through `llama-cli` with greedy sampling and compare
+output and errors against CPU before timing. Record prompt processing and
+token generation in tokens/s separately, along with peak VRAM and OOMs. Increase
+offload gradually and measure each setting, as fitting in VRAM alone gives no
+throughput guarantee. [llama-bench options](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench).
+
+For games, capture raw frame times from the same replay or built-in benchmark on
+both GPUs. Hold resolution, settings, game build, session type, AC power and
+clock policy fixed. Warm both runs up, alternate GPU order over at least five
+pairs, and preserve crashes, wrong frames and resets as failures. Report median
+paired ratios, FPS, 1% lows, p95/p99 frame times and temperature at the run start
+and end when the sensors are available. A resolution reduction can be a separate
+experiment if GPU time dominates. Record the device and driver in every capture.
+The repository comparator requires a same-GPU NVIDIA vs nvdriver comparison.
+Use its documented frame-time formulas for Intel vs GK208.
+[Performance evidence format](PERFORMANCE_EVIDENCE.md).
+
+### Experimental nvdriver evidence
+
+- Trial 162 submitted a 4096-byte copy and signaled SEQ2 (`0x4c470a20 = 0x4b455032`).
+  The test initialized and compared 256 words (1024 bytes). The zero at
+  `dst+0xffc` was outside that checked range. The updated test fills and checks
+  all 1024 words. A fresh capture must show stage 10 (`0x4c470a21`), zero
+  mismatches (`0x4c470a24`) and `0x1000` bytes checked (`0x4c470a30`) for
+  full-page verification.
+- Trial 195's userspace transcript showed successful scheduling after
+  `REGISTER_CHANNEL`, UVM external map and unmap, real reserve/commit/decommit,
+  and `INVALID_ADDRESS` for a second release. The GR test's runlist returned
+  success (`0x4c470a02 = 0`) while its semaphore stayed zero (`0x4c470a00 = 0`).
+  FECS mailbox servicing and GR context load remain the next blockers for
+  render or shader/compute execution with this experimental driver. In the
+  final trial 195 trace, the CE checkpoint to GR semaphore observation took
+  197 ms within a 478 ms interval between activation notes 2 and 3. The GR
+  diagnostic is disabled on the current branch. Use matching stage markers
+  and several clean first opens for any startup-latency comparison.
+- Saved `dmesg-trial*.txt` files can include older trials from the same boot.
+  Bound any new capture to a timestamp or an explicit marker and record the
+  module SHA and full probe output. The local captures are in `~/gk208-capture`.
+  [Bring-up history](../HANDOFF.md#12-gk208-geforce-gt-740m-experimental-bring-up--status-snapshot-2026-12-13).
+
+For a new experimental trial, use the boot profile that reserves `0000:01:00.0`
+for `nvidia_rs` and check that the function is already unbound. Keep the Intel
+session running. On this laptop, live unbinding Nouveau previously caused a
+hang or use-after-free. Follow the repository validation gate before loading
+any new build. The laptop's local probe exercises RMAPI and UVM.
+
+```sh
+make modules
+lspci -nnk -s 01:00.0
+sha256sum kernel-open/nvidia_rs.ko
+trial_start=$(date '+%Y-%m-%d %H:%M:%S')
+sudo timeout -k 5s 60s insmod kernel-open/nvidia_rs.ko \
+  pci_target=0000:01:00.0 hardware_inventory=1
+timeout -k 5s 90s python3 ~/probe_device.py
+sudo dmesg --since "$trial_start"
+sudo timeout -k 5s 30s rmmod nvidia_rs
+```
+
+Stop the trial if a probe times out. To return to the desktop graphics stack,
+follow the Nouveau boot procedure above.

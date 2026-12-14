@@ -1,4 +1,4 @@
-"""Mutate real saved observations to check that incomplete runs fail closed."""
+"""Check the result gate independently of generated QEMU reports."""
 import copy
 import json
 from pathlib import Path
@@ -10,11 +10,52 @@ sys.path.insert(0, str(ROOT / "tools/vm"))
 from guest_results import validate_guest_results
 
 
+def valid_guest_run(iommu):
+    # This fixture describes the current report contract. Historical reports
+    # may predate required markers, and run_guest validates fresh serial output.
+    result = {
+        "checks": 144,
+        "rust_backing_checks": 35,
+        "gpu_cleanup_retries": 1,
+        "gpu_register_checks": 11,
+        "gpu_operation_checks": 22,
+        "dma_poll_reads": 20,
+        "host_os_checks": 9,
+        "host_irq_checks": 8,
+        "thread_state_checks": 12,
+        "nano_timer_checks": 29,
+        "os_event_checks": 32,
+        "device_software_checks": 16,
+        "gpu_registry_checks": 16,
+        "native_memory_checks": 24,
+        "gpu_registry_cleanup_retries": 1,
+        "rom_cpu_checks": 5,
+        "fault_word_checks": 45,
+        "rom_fw_checks": 947,
+        "rom_fw_uc_pages": 133,
+        "rom_fw_cached_pages": 2,
+        "rom_fw_wb_pages": 135,
+        "rom_fw_wb_retries": 1,
+        "rom_fw_dma_bytes": 12305,
+        "rom_fw_removed": 1,
+        "dma_roundtrip_bytes": 64,
+        "iommu_dma_domain": iommu,
+        "gpu_parity": False,
+    }
+    results = [dict(result, irq_mode=mode) for mode in (2, 4)]
+    serial_lines = []
+    for record in results:
+        serial_lines.extend((
+            f"NV_RS_VM_PASS {json.dumps(record)}",
+            'NV_RS_VM_RMAPI_PASS {"checks":457,"gpus":1,"gpu_id":1}',
+            f"NV_RS_VM_CLEAN_UNLOAD_{record['irq_mode']}",
+        ))
+    return results, "\n".join(serial_lines) + "\n"
+
+
 class ResultGate(unittest.TestCase):
     def test_incomplete_and_differently_typed_json_records_are_rejected(self):
-        report = json.loads((ROOT / "reports/vm-adapter-validation.json").read_text())
-        serial = (ROOT / "reports/vm-adapter-serial.log").read_text()
-        results = report["guest_results"]
+        results, serial = valid_guest_run(False)
 
         with self.subTest(row=None):
             self.assertTrue(validate_guest_results([None, results[1]], serial, False))
@@ -38,11 +79,9 @@ class ResultGate(unittest.TestCase):
             self.assertNotEqual(modified_serial, serial)
             self.assertTrue(validate_guest_results(results, modified_serial, False))
 
-    def test_recorded_runs_and_tampered_evidence(self):
-        for iommu, suffix in ((False, ""), (True, "-iommu")):
-            report = json.loads((ROOT / f"reports/vm-adapter{suffix}-validation.json").read_text())
-            serial = (ROOT / f"reports/vm-adapter{suffix}-serial.log").read_text()
-            results = report["guest_results"]
+    def test_valid_runs_and_tampered_evidence(self):
+        for iommu in (False, True):
+            results, serial = valid_guest_run(iommu)
             with self.subTest(iommu=iommu, mutation="unchanged"):
                 self.assertEqual(validate_guest_results(results, serial, iommu), [])
             for field, value in (("checks", 143), ("checks", 145), ("rust_backing_checks", 34),
@@ -77,6 +116,7 @@ class ResultGate(unittest.TestCase):
                                     serial.replace("NV_RS_VM_RMAPI_PASS", "missing", 1),
                                     serial.replace('NV_RS_VM_RMAPI_PASS {"checks":457', 'NV_RS_VM_RMAPI_PASS {"checks":456', 1),
                                     serial + "\nNV_RS_VM_RMAPI_FAIL line 1 errno 0\n"):
+                self.assertNotEqual(modified_serial, serial)
                 self.assertTrue(validate_guest_results(results, modified_serial, iommu))
             self.assertTrue(validate_guest_results(results[:1], serial, iommu))
 
