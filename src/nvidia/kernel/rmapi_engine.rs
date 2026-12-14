@@ -6335,51 +6335,82 @@ impl Engine for LiveEngine {
         self.used_runlists |= 1u32 << rl;
         let idx = usize::from(self.runlist_flip[rl]);
         let buf = self.runlist_bufs[rl][idx];
-        // GK208 production GR (trial210): before submitting runlist 0,
-        // bind the per-TSG ectx clone + global CBs into the first
-        // channel's root and preset FECS NEW_CTX valid (PFIFO does not
-        // preset it in our setup; hub ctxsw would no-op). First channel
-        // only — multi-TSG interleaved runlists are not covered yet.
-        // On preset timeout return TIMEOUT before any submit register
+        // GK208 production GR (trial210, multi-TSG trial229): before
+        // submitting runlist 0, bind the per-TSG ectx clone + global
+        // CBs into EVERY distinct channel's root (per-channel
+        // inst+0x210/RAMFC/root mappings, as nouveau gk104
+        // gpfifo_engine_init does at channel init; PFIFO CSREQ then
+        // drives hub ctxsw loads on later switches), and preset FECS
+        // NEW_CTX valid only for the first channel (PFIFO does not
+        // preset it in our setup; hub ctxsw would no-op). On bind or
+        // preset timeout return TIMEOUT before any submit register
         // is written; core schedule marks pending and retries cleanly.
         if runlist == 0
             && matches!(self.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208))
         {
             let mut tsg_id = 0u32;
-            let mut inst_words = 0u32;
+            let mut first_inst_words = 0u32;
+            let mut seen = [0u32; 16];
+            let mut seen_n = 0usize;
+            let mut bind_failed = false;
             for i in 0..self.runlist_entries {
                 let w0 = self.pramin_read32(buf + u64::from(i) * 8);
                 let w1 = self.pramin_read32(buf + u64::from(i) * 8 + 4);
                 if w0 & 0x2000 != 0 {
                     tsg_id = w0 & 0xfff;
-                } else if w1 & 0x0fff_ffff != 0 {
-                    inst_words = w1 & 0x0fff_ffff;
+                    continue;
+                }
+                let inst_words = w1 & 0x0fff_ffff;
+                if inst_words == 0 {
+                    continue;
+                }
+                // Weighted-mode submits repeat whole TSG blocks; bind
+                // each distinct instance once (rebinding past the
+                // dedupe capacity is idempotent but wasteful).
+                if seen[..seen_n].contains(&inst_words) {
+                    continue;
+                }
+                if seen_n < seen.len() {
+                    seen[seen_n] = inst_words;
+                    seen_n += 1;
+                }
+                if first_inst_words == 0 {
+                    first_inst_words = inst_words;
+                }
+                if !self.legacy_gr_bind_ectx(u64::from(inst_words) << 12, tsg_id) {
+                    bind_failed = true;
+                    unsafe {
+                        nv_rs_bringup_note(self.pci, 0x4c47_0710, inst_words);
+                        nv_rs_bringup_note(self.pci, 0x4c47_0711, tsg_id);
+                    }
                     break;
                 }
             }
-            if inst_words != 0 {
-                let inst = u64::from(inst_words) << 12;
-                if self.legacy_gr_bind_ectx(inst, tsg_id) {
-                    self.wr32(0x409b04, 0x8000_0000 | inst_words);
-                    self.wr32(0x409000, 0x100);
-                    self.flush_bus();
-                    let mut preset_poll = 0u32;
-                    let mut preset_cur = 0u32;
-                    while preset_poll < 200 {
-                        preset_cur = self.rd32(0x409b00);
-                        if preset_cur & 0x8000_0000 != 0 {
-                            break;
-                        }
-                        preset_poll += 1;
-                        unsafe { nv_rs_os_busy_us(1000) };
+            if bind_failed {
+                return NvStatus(0x65);
+            }
+            if first_inst_words != 0 {
+                // Cold-load kick for the first entry only; PFIFO CSREQ
+                // presets NEW_CTX for later switches (see above).
+                self.wr32(0x409b04, 0x8000_0000 | first_inst_words);
+                self.wr32(0x409000, 0x100);
+                self.flush_bus();
+                let mut preset_poll = 0u32;
+                let mut preset_cur = 0u32;
+                while preset_poll < 200 {
+                    preset_cur = self.rd32(0x409b00);
+                    if preset_cur & 0x8000_0000 != 0 {
+                        break;
                     }
-                    unsafe {
-                        nv_rs_bringup_note(self.pci, 0x4c47_0703, preset_poll);
-                        nv_rs_bringup_note(self.pci, 0x4c47_0704, preset_cur);
-                    }
-                    if preset_cur & 0x8000_0000 == 0 {
-                        return NvStatus(0x65);
-                    }
+                    preset_poll += 1;
+                    unsafe { nv_rs_os_busy_us(1000) };
+                }
+                unsafe {
+                    nv_rs_bringup_note(self.pci, 0x4c47_0703, preset_poll);
+                    nv_rs_bringup_note(self.pci, 0x4c47_0704, preset_cur);
+                }
+                if preset_cur & 0x8000_0000 == 0 {
+                    return NvStatus(0x65);
                 }
             }
         }
