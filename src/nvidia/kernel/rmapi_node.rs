@@ -2471,6 +2471,35 @@ pub(crate) unsafe fn flush_gpu_tlb(gpu_id: u32, pdb_phys: u64) {
     }
 }
 
+/// MMU-v1 helpers for the UVM sysmem backend on GK208 (trial213):
+/// must be called with the RM node lock held (same as flush above via
+/// the Backend callers in uvm_node.rs).
+pub(crate) unsafe fn gpu_is_gk208(gpu_id: u32) -> bool {
+    unsafe { (&*ptr::addr_of!(LIVE_ENGINES)).gpu_is_gk208(gpu_id) }
+}
+
+pub(crate) unsafe fn uvm_v1_root(gpu_id: u32) -> u64 {
+    unsafe { (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).uvm_v1_root(gpu_id) }
+}
+
+pub(crate) unsafe fn uvm_v1_map_page(
+    gpu_id: u32,
+    root: u64,
+    va: u64,
+    phys: u64,
+    is_video: bool,
+) -> bool {
+    unsafe {
+        (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).uvm_v1_map_page(gpu_id, root, va, phys, is_video)
+    }
+}
+
+pub(crate) unsafe fn uvm_v1_unmap_range(gpu_id: u32, root: u64, va: u64, bytes: u64) {
+    unsafe {
+        (&mut *ptr::addr_of_mut!(LIVE_ENGINES)).uvm_v1_unmap_range(gpu_id, root, va, bytes)
+    }
+}
+
 /// Non-blocking variant of [`flush_gpu_tlb`] for `.mmap` / `vm_ops->close` paths that hold
 /// `mmap_lock` and cannot acquire `nv_rs_rmapi_lock` blocking without AB-BA inversion.
 /// Returns `true` if the flush ran, or `false` if `nv_rs_rmapi_lock` was busy (caller defers).

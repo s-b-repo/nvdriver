@@ -105,6 +105,9 @@ fn free_children(children: *mut u32) {
 struct SysmemPageTree {
     active: bool,
     v3: bool,
+    /// GK208 MMU-v1 mode (trial213): VRAM dual-PDE root + PTE installs
+    /// delegated to the engine's proven v1 `uvm_map_range` walk.
+    v1: bool,
     globals_mapped: bool,
     /// What unconfirmed channel stops made of it: from `hold_gpu_va_space` on, the file's semaphore pools stay
     /// allocated; once kept (`keep_gpu_va_space`) it has token 0, is never destroyed before module unload, and gets or
@@ -125,6 +128,7 @@ impl SysmemPageTree {
         Self {
             active: false,
             v3: false,
+            v1: false,
             globals_mapped: false,
             hold: TreeHold::Normal,
             token: 0,
@@ -183,6 +187,23 @@ impl SysmemPageTree {
         }
         self.dev = unsafe { nv_rs_uvm_dev_get(gpu_id) };
         self.v3 = v3_tables(gpu_id);
+        self.v1 = unsafe { rmapi_node::gpu_is_gk208(gpu_id) };
+        if self.v1 {
+            let root = unsafe { rmapi_node::uvm_v1_root(gpu_id) };
+            if root != 0 {
+                self.token = token;
+                self.owner = unsafe { *ptr::addr_of!(CURRENT_UVM_FILE) };
+                self.gpu_id = gpu_id;
+                self.root_phys = root;
+                self.active = true;
+                return true;
+            }
+            if !self.dev.is_null() {
+                unsafe { nv_rs_uvm_dev_put(self.dev) };
+                self.dev = ptr::null_mut();
+            }
+            return false;
+        }
         if let Some(root) = self.alloc_page(0) {
             self.token = token;
             self.owner = unsafe { *ptr::addr_of!(CURRENT_UVM_FILE) };
@@ -338,6 +359,10 @@ impl SysmemPageTree {
         if !self.active {
             return HugeMapResult::NoMemory;
         }
+        if self.v1 {
+            // No V1 huge pages in this backend: force the 4K fallback.
+            return HugeMapResult::HasSubtable;
+        }
         let (i3, i2, i1, i0, _) = self.indices(va);
         let Some(p3) = self.pde3_or_alloc(va) else {
             return HugeMapResult::NoMemory;
@@ -365,6 +390,24 @@ impl SysmemPageTree {
     fn write_pte_4k(&mut self, va: u64, pte: u64) -> bool {
         if !self.active {
             return false;
+        }
+        if self.v1 {
+            // Decode the v2-encoded PTE's phys/aperture (bits 57:8 phys>>12,
+            // bits 2:1 aperture) and install through the v1 walk.
+            let aperture = (pte >> 1) & 3;
+            if aperture == 1 {
+                return false; // peer memory: no v1 route on GK208
+            }
+            let phys = ((pte >> 8) & 0x3fff_ffff_ffff) << 12;
+            return unsafe {
+                rmapi_node::uvm_v1_map_page(
+                    self.gpu_id,
+                    self.root_phys,
+                    va,
+                    phys,
+                    aperture == 0,
+                )
+            };
         }
         let (i3, i2, i1, i0, ip) = self.indices(va);
         let Some(p3) = self.pde3_or_alloc(va) else {
@@ -415,11 +458,18 @@ impl SysmemPageTree {
     }
 
     fn map_sked_reflected_4k(&mut self, va: u64) -> bool {
+        if self.v1 {
+            return false;
+        }
         self.write_pte_4k(va, mmu_v2::make_sked_reflected_pte())
     }
 
     fn unmap_page_4k(&self, va: u64) {
         if !self.active {
+            return;
+        }
+        if self.v1 {
+            unsafe { rmapi_node::uvm_v1_unmap_range(self.gpu_id, self.root_phys, va, PAGE_4K) };
             return;
         }
         let (i3, i2, i1, i0, ip) = self.indices(va);
@@ -436,6 +486,12 @@ impl SysmemPageTree {
 
     fn unmap_range(&self, base: u64, length: u64) {
         if !self.active {
+            return;
+        }
+        if self.v1 {
+            unsafe {
+                rmapi_node::uvm_v1_unmap_range(self.gpu_id, self.root_phys, base, length)
+            };
             return;
         }
         let mut cur = 0u64;
@@ -882,6 +938,18 @@ impl Backend for KernelUvmBackend {
         }
         let client = (gpu_va_space >> 32) as u32;
         let handle = gpu_va_space as u32;
+        if tree.v1 {
+            // V1 dual-PDE root: 2048 entries, VRAM-resident.
+            return Ok(unsafe {
+                rmapi_node::set_vaspace_page_directory_full(
+                    client,
+                    handle,
+                    Some(tree.root_phys),
+                    2048,
+                    false,
+                )
+            });
+        }
         Ok(unsafe { rmapi_node::set_vaspace_page_directory(client, handle, Some(tree.root_phys)) })
     }
 

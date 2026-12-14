@@ -1262,6 +1262,35 @@ impl LiveEngine {
         Some(())
     }
 
+    /// Clears a 4 KiB-aligned range of MMU-v1 PTEs (Maxwell branch of
+    /// `uvm_map_range`, inverse walk) and flushes the TLB for `pde3`.
+    /// Missing PTs are skipped. Used by the UVM sysmem backend's v1 mode.
+    #[inline(never)]
+    pub fn uvm_unmap_range_v1(&mut self, pde3: u64, va_base: u64, bytes: u64) {
+        if !self.active || self.pci.is_null() || pde3 == 0 || bytes == 0 {
+            return;
+        }
+        let total_pages = bytes.div_ceil(0x1000);
+        for p in 0..total_pages {
+            let va = va_base + p * 0x1000;
+            let Ok(walk) = mmu_v1::walk_va(va, 16) else {
+                continue;
+            };
+            let pde_addr = pde3 + u64::from(walk.pde_index) * 8;
+            let raw_pde = u64::from(self.pramin_read32(pde_addr))
+                | (u64::from(self.pramin_read32(pde_addr + 4)) << 32);
+            let dec = mmu_v1::decode_pde_multi(raw_pde);
+            if dec.aperture_small == mmu_v1::PdeAperture::VideoMemory && dec.addr_small != 0 {
+                self.pramin_write64(
+                    dec.addr_small + u64::from(walk.small_pte_index) * 8,
+                    0,
+                );
+            }
+        }
+        self.flush_bus();
+        let _ = self.flush_tlb(pde3);
+    }
+
     /// Maps an arbitrary list of 4 KiB sysmem physical page addresses (`page_phys`)
     /// into a UVM VA space's `pde0` and invalidates the GV100 MMU TLB for `pde3`.
     #[inline(never)]
@@ -7633,6 +7662,43 @@ impl LiveEnginePool {
                     let _ = eng.flush_tlb(pdb_phys);
                 }
             }
+        }
+    }
+
+    /// True when the engine for `gpu_id` runs in Maxwell mode on GK208
+    /// (MMU v1). Used by the UVM sysmem backend to select v1 paging.
+    pub fn gpu_is_gk208(&self, gpu_id: u32) -> bool {
+        self.by_gpu(gpu_id)
+            .is_some_and(|e| matches!(e.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208)))
+    }
+
+    /// Allocate a zeroed MMU-v1 dual-PDE root (16 KiB VRAM) for `gpu_id`.
+    pub fn uvm_v1_root(&mut self, gpu_id: u32) -> u64 {
+        match self.by_gpu_mut(gpu_id) {
+            Some(eng) => eng.uvm_create_vas().map(|(root, _)| root).unwrap_or(0),
+            None => 0,
+        }
+    }
+
+    /// Map one 4 KiB page through the proven MMU-v1 `uvm_map_range`.
+    pub fn uvm_v1_map_page(
+        &mut self,
+        gpu_id: u32,
+        root: u64,
+        va: u64,
+        phys: u64,
+        is_video: bool,
+    ) -> bool {
+        match self.by_gpu_mut(gpu_id) {
+            Some(eng) => eng.uvm_map_range(root, root, va, phys, 0x1000, is_video).is_some(),
+            None => false,
+        }
+    }
+
+    /// Clear a range of MMU-v1 PTEs under `root` and flush its TLB.
+    pub fn uvm_v1_unmap_range(&mut self, gpu_id: u32, root: u64, va: u64, bytes: u64) {
+        if let Some(eng) = self.by_gpu_mut(gpu_id) {
+            eng.uvm_unmap_range_v1(root, va, bytes);
         }
     }
 }
