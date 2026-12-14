@@ -3024,6 +3024,19 @@ impl LiveEngine {
             ((GOLDEN_CTX_VA as u32) & !0xfff) | 4,
         );
         self.pramin_write32(inst + 0x214, ((GOLDEN_CTX_VA >> 32) as u32) & 0xff);
+        // The channel PDB VA limit (inst+0x208/20c) must cover the
+        // GOLDEN range or hub DMA faults walking it (trial218: fault
+        // at GOLDEN_CTX_VA on a small-window vaspace). Expand to the
+        // attrib CB end when the existing limit is smaller.
+        let lim_lo = self.pramin_read32(inst + 0x208);
+        let lim_hi = self.pramin_read32(inst + 0x20c);
+        let limit = (u64::from(lim_hi) << 32) | u64::from(lim_lo);
+        let need_end = GOLDEN_ATTRIB_CB_VA + attrib_bytes;
+        if limit < need_end {
+            let nl = need_end - 1;
+            self.pramin_write32(inst + 0x208, nl as u32);
+            self.pramin_write32(inst + 0x20c, (nl >> 32) as u32);
+        }
         let ramfc_ac = self.pramin_read32(inst + 0xac);
         self.pramin_write32(inst + 0xac, ramfc_ac | 0x1_0000);
         self.flush_bus();
