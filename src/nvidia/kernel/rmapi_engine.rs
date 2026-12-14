@@ -6689,6 +6689,23 @@ impl Engine for LiveEngine {
                 self.pramin_write32(instance.address + 0x214, hi);
                 let ramfc_ac = self.pramin_read32(instance.address + 0xac);
                 self.pramin_write32(instance.address + 0xac, ramfc_ac | 0x1_0000);
+                // GK208: PFIFO caches the instance (incl. VA limit) at
+                // CCSR bind, which precedes the runlist_submit ectx
+                // bind helper. Expand the PDB VA limit over the GOLDEN
+                // range already here (REGISTER_CHANNEL time) so hub DMA
+                // walks of GOLDEN_CTX_VA do not fault on small-window
+                // vaspaces (trial218-220).
+                if matches!(self.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208)) {
+                    let lim_lo = self.pramin_read32(instance.address + 0x208);
+                    let lim_hi = self.pramin_read32(instance.address + 0x20c);
+                    let limit = (u64::from(lim_hi) << 32) | u64::from(lim_lo);
+                    let need_end = GOLDEN_ATTRIB_CB_VA + 0xb_2300;
+                    if limit < need_end {
+                        let nl = need_end - 1;
+                        self.pramin_write32(instance.address + 0x208, nl as u32);
+                        self.pramin_write32(instance.address + 0x20c, (nl >> 32) as u32);
+                    }
+                }
                 self.flush_bus();
             }
         }
