@@ -3040,6 +3040,23 @@ impl LiveEngine {
         let ramfc_ac = self.pramin_read32(inst + 0xac);
         self.pramin_write32(inst + 0xac, ramfc_ac | 0x1_0000);
         self.flush_bus();
+        // Trial220 diagnostic: read back PDE/PTE for GOLDEN_CTX_VA.
+        if let Ok(walk) = mmu_v1::walk_va(GOLDEN_CTX_VA, 16) {
+            let pde_addr = root + u64::from(walk.pde_index) * 8;
+            let raw_pde = u64::from(self.pramin_read32(pde_addr))
+                | (u64::from(self.pramin_read32(pde_addr + 4)) << 32);
+            let dec = mmu_v1::decode_pde_multi(raw_pde);
+            let pte_raw = if dec.addr_small != 0 {
+                self.pramin_read32(dec.addr_small + u64::from(walk.small_pte_index) * 8)
+            } else {
+                0
+            };
+            unsafe {
+                nv_rs_bringup_note(self.pci, 0x4c47_070a, raw_pde as u32);
+                nv_rs_bringup_note(self.pci, 0x4c47_070b, pte_raw);
+                nv_rs_bringup_note(self.pci, 0x4c47_070c, dec.addr_small as u32);
+            }
+        }
         unsafe {
             nv_rs_bringup_note(self.pci, 0x4c47_0700, self.pramin_read32(inst + 0x210));
             nv_rs_bringup_note(self.pci, 0x4c47_0701, root as u32);
