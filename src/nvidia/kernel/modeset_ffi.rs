@@ -811,7 +811,11 @@ pub unsafe extern "C" fn nv_rs_modeset_query_gpu_caps(
         } else {
             (0xfeu8, 0u8)
         };
-        let display_present = u8::from((opt_display_fuse & 1) == 0);
+        // Honest caps: a family with no display class IDs in our tables
+        // (Kepler, tier-0 headless) must not advertise a display.
+        // display_present=1 + zero classes previously made the C
+        // modeset ioremap the wrong (NvDisplay) user area for GK208.
+        let display_present = u8::from((opt_display_fuse & 1) == 0 && prof.disp_class != 0);
         *out = NvRsKmsGpuCaps {
             gpu_id,
             boot0,
