@@ -4310,16 +4310,20 @@ impl LiveEngine {
         stage = 7;
         let pb = ring + 0x1000;
         let sem_va = VA + 0x2000;
-        // Trial202: HOST sem only on subc0 (no SET_OBJECT — trial199's
-        // SET_OBJECT(0xa097) rebinds subc0 to the 3D class, so the
-        // HOST_SEM methods at 0x5c would go to 3D, not the host class).
-        self.pramin_write32(pb, ce::method_inc(0, 0x5c, 5));
-        self.pramin_write32(pb + 4, sem_va as u32);
-        self.pramin_write32(pb + 8, (sem_va >> 32) as u32);
-        self.pramin_write32(pb + 12, SEQ);
-        self.pramin_write32(pb + 16, 0);
-        self.pramin_write32(pb + 20, 0x0110_0001);
-        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 6);
+        // Trial203: SET_OBJECT(0xa097) + 3D report semaphore at 0x1b00
+        // (NV9097_SET_REPORT_SEMAPHORE_A..D from cl9097.h: addr_hi,
+        // addr_lo, payload, op=RELEASE). Trials 198-202: HOST sem at
+        // 0x5c never lands because golden fe pack binds subc0 to the
+        // 3D class (0x404200=0xa197), so 0x5c goes to 3D as an unknown
+        // method. GP len = 2 (set_object) + 5 (report sem) = 7.
+        self.pramin_write32(pb, ce::method_inc(0, 0, 1));
+        self.pramin_write32(pb + 4, 0xa097);
+        self.pramin_write32(pb + 8, ce::method_inc(0, 0x1b00, 4));
+        self.pramin_write32(pb + 12, (sem_va >> 32) as u32);
+        self.pramin_write32(pb + 16, sem_va as u32);
+        self.pramin_write32(pb + 20, SEQ);
+        self.pramin_write32(pb + 24, 0);
+        let gp = ce::encode_gpfifo_entry(VA + 0x1000, 7);
         self.pramin_write32(ring, gp[0]);
         self.pramin_write32(ring + 4, gp[1]);
         self.flush_bus();
