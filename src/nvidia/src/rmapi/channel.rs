@@ -2146,7 +2146,9 @@ impl<A: RmAlloc> Table<A> {
                 CLASS_CHANNEL_MAXWELL | CLASS_CHANNEL_PASCAL | CLASS_CHANNEL_KEPLER
             ) {
                 let slot_off = u64::from(id) * (fifo::USERD_BYTES as u64);
-                let (base, userd) = if request.class == CLASS_CHANNEL_PASCAL {
+                let (base, userd) = if request.class == CLASS_CHANNEL_PASCAL
+                    || request.class == CLASS_CHANNEL_KEPLER
+                {
                     match engine.pascal_userd_slot(request.gpu, id) {
                         Ok(Some(slot)) => {
                             pascal_bar1_userd = true;
