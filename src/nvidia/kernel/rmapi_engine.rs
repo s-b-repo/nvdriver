@@ -4069,6 +4069,12 @@ impl LiveEngine {
         if !self.active || self.pci.is_null() {
             return;
         }
+        // Trial207: hub liveness at selftest entry (notes 0x4c4706b6+).
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_06b6, self.rd32(0x409100));
+            nv_rs_bringup_note(self.pci, 0x4c47_06b7, self.rd32(0x409018));
+            nv_rs_bringup_note(self.pci, 0x4c47_06b8, self.rd32(0x409800));
+        }
         let Some(binding) = self.live_pascal_userd() else {
             unsafe { nv_rs_bringup_note(self.pci, 0x4c47_0a01, 1) };
             return;
@@ -4502,6 +4508,13 @@ impl LiveEngine {
         let _ = self.uvm_submit_ce_runlist(0, &[]);
         let _ = self.uvm_finish_unbind_ce_channel(CHID);
         self.flush_bus();
+        // Trial207: hub liveness after Phase B teardown.
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_06b9, self.rd32(0x409100));
+            nv_rs_bringup_note(self.pci, 0x4c47_06ba, self.rd32(0x409018));
+            nv_rs_bringup_note(self.pci, 0x4c47_06bb, self.rd32(0x409800));
+            nv_rs_bringup_note(self.pci, 0x4c47_06bc, self.rd32(0x409008));
+        }
     }
 
     /// GK208 (Kepler) kernel CE self-test through the real UVM CE path
