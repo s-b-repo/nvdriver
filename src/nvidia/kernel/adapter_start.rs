@@ -1806,6 +1806,128 @@ const NOTE_KEPLER_RAW2: u32 = 0x4c47_0021;
 /// ACPI `_ROM` VBIOS probe: status word, then first four u32 words of the
 /// image (signature `0x??aa55` in LE word 0, PCIR pointer at byte 0x18).
 const NOTE_KEPLER_ROM_STATUS: u32 = 0x4c47_0060;
+/// GK208 display tier-1 (read-only DCB enumeration, trial230): +0 dcb
+/// offset, +1..+6 raw DCB header words, +7 walk status (0 ok, 1 offset
+/// lookup failed, 2 offset 0, 3 bounds, 5 bad signature, 6 entry size
+/// != 8, otherwise the raw `parse_header` NvStatus), +8 packed
+/// `(output_count | distinct_connectors << 8)`, +9 connector-table
+/// pointer, per output i at +0x10+3i (raw path, raw caps, raw connector
+/// word or 0xffffffff), connector table raws at +0x40+i.
+const NOTE_KEPLER_DCB: u32 = 0x4c47_0400;
+
+/// Read-only DCB enumeration from the captured VBIOS image (nouveau
+/// `dcb_table` semantics: u16 offset at image+0x36, DCB 4.x entries of
+/// 8 bytes). Pure memory parse + bringup-note logging: no register
+/// writes, no modeset/engine state. The internal panel on this Optimus
+/// unit is Intel's; a DCB entry here only says what NVIDIA's VBIOS
+/// describes, never that scanout is available.
+#[inline(never)]
+fn log_kepler_dcb(pci_tok: *mut core::ffi::c_void, data: &[u8]) {
+    use nv_rs_core::gpu::rom_dcb_factory::{legacy_offset, ImageView};
+    let note = |code: u32, value: u32| unsafe { nv_rs_bringup_note(pci_tok, code, value) };
+    let rd = |off: usize| -> u32 {
+        match data.get(off..off + 4) {
+            Some(b) => u32::from_le_bytes([b[0], b[1], b[2], b[3]]),
+            None => 0xffff_ffff,
+        }
+    };
+    let offset = match legacy_offset(ImageView::Bytes(data), ImageView::MissingObject) {
+        Ok(v) => v,
+        Err(_) => {
+            note(NOTE_KEPLER_DCB + 7, 1);
+            return;
+        }
+    };
+    note(NOTE_KEPLER_DCB, offset);
+    if offset == 0 {
+        note(NOTE_KEPLER_DCB + 7, 2);
+        return;
+    }
+    let base = offset as usize;
+    for i in 0..6u32 {
+        note(NOTE_KEPLER_DCB + 1 + i, rd(base + 4 * i as usize));
+    }
+    let mut hdr = [0u8; 60];
+    match nv_rs_core::gpu::rom_dcb::parse_header(data, offset, &mut hdr) {
+        Ok(NvStatus::OK) => {}
+        Ok(st) => {
+            note(NOTE_KEPLER_DCB + 7, st.0);
+            return;
+        }
+        Err(_) => {
+            note(NOTE_KEPLER_DCB + 7, 3);
+            return;
+        }
+    }
+    if u32::from_le_bytes([hdr[12], hdr[13], hdr[14], hdr[15]]) != 0x4edc_bdcb {
+        note(NOTE_KEPLER_DCB + 7, 5);
+        return;
+    }
+    let hdr_len = u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]) as usize;
+    let entry_count = usize::from(hdr[4]);
+    let entry_size = usize::from(hdr[5]);
+    if entry_size != 8 {
+        note(NOTE_KEPLER_DCB + 7, 6);
+        return;
+    }
+    let conn_ptr = u32::from_le_bytes([hdr[36], hdr[37], hdr[38], hdr[39]]) as usize;
+    note(NOTE_KEPLER_DCB + 9, conn_ptr as u32);
+    // Connector table (nouveau conn.c shape): version, hdr_size,
+    // count, entry_size=4; raw words logged at +0x40+i.
+    let mut conn_start: usize = 0;
+    let mut conn_count: usize = 0;
+    if conn_ptr != 0 {
+        if let Some(ch) = data.get(conn_ptr..conn_ptr + 4) {
+            let hdr_size = usize::from(ch[1]);
+            conn_count = usize::from(ch[2]);
+            if ch[0] != 0 && hdr_size >= 4 && ch[3] == 4 {
+                conn_start = conn_ptr + hdr_size;
+                for i in 0..conn_count.min(16) {
+                    note(NOTE_KEPLER_DCB + 0x40 + i as u32, rd(conn_start + i * 4));
+                }
+            } else {
+                conn_count = 0;
+            }
+        }
+    }
+    let mut outputs: u32 = 0;
+    let mut seen_conn: u16 = 0;
+    let mut status: u32 = 0;
+    for i in 0..entry_count.min(16) {
+        let off = base + hdr_len + i * 8;
+        let raw_path = rd(off);
+        let raw_caps = rd(off + 4);
+        if raw_path == 0xffff_ffff || raw_caps == 0xffff_ffff {
+            status = 3;
+            break;
+        }
+        let entry = nv_rs_core::gpu::rom_dcb::Dcb4xDeviceEntry::decode(raw_path, raw_caps);
+        let conn_raw = if conn_start != 0 && usize::from(entry.connector_index) < conn_count {
+            rd(conn_start + usize::from(entry.connector_index) * 4)
+        } else {
+            0xffff_ffff
+        };
+        let slot = NOTE_KEPLER_DCB + 0x10 + 3 * i as u32;
+        note(slot, raw_path);
+        note(slot + 1, raw_caps);
+        note(slot + 2, conn_raw);
+        if raw_path == 0 || entry.is_eol() {
+            break;
+        }
+        if entry.is_skip() {
+            continue;
+        }
+        outputs += 1;
+        if entry.connector_index < 16 {
+            seen_conn |= 1u16 << entry.connector_index;
+        }
+    }
+    note(NOTE_KEPLER_DCB + 7, status);
+    note(
+        NOTE_KEPLER_DCB + 8,
+        outputs | (u32::from(seen_conn.count_ones()) << 8),
+    );
+}
 
 /// VBIOS init-script interpreter subset (nouveau `bios/init.c` semantics) for
 /// GK208 devinit: executes register-write opcodes from the captured VBIOS
@@ -4007,6 +4129,10 @@ pub unsafe extern "C" fn nv_rs_gpu_first_open(key: *const gpu_registry::Key) -> 
                                 }
                                 if read_ok {
                                     let data = rom_buf.as_slice();
+                                    // Display tier-1: read-only DCB
+                                    // enumeration (notes 0x4c470400+),
+                                    // independent of BIT success below.
+                                    log_kepler_dcb(pci_tok, data);
                                     if let Ok(loc) =
                                         nv_rs_core::gpu::rom_bit::locate(data, 0)
                                     {

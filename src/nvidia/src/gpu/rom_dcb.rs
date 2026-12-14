@@ -62,7 +62,12 @@ pub fn parse_header(
             break;
         }
         let mut scalar = [0; 4];
-        scalar[..bytes].copy_from_slice(&input[position..position + bytes]);
+        // Bounded byte copy (bytes <= 4): a variable-length
+        // copy_from_slice inlines to a memcpy call in some kernel
+        // callers, which the kernel-module gate forbids.
+        for j in 0..bytes {
+            scalar[j] = input[position + j];
+        }
         *value = u32::from_le_bytes(scalar);
         position += bytes;
     }
