@@ -1291,6 +1291,28 @@ impl LiveEngine {
         let _ = self.flush_tlb(pde3);
     }
 
+    /// Trial218 diagnostic: PFIFO/GR fault snapshot for GK208 engines.
+    #[inline(never)]
+    pub fn gk208_fault_snapshot(&self) {
+        unsafe extern "C" {
+            fn nv_rs_bringup_note(pci: *mut core::ffi::c_void, code: u32, value: u32);
+        }
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0710, self.rd32(0x2800));
+            nv_rs_bringup_note(self.pci, 0x4c47_0711, self.rd32(0x2804));
+            nv_rs_bringup_note(self.pci, 0x4c47_0712, self.rd32(0x2808));
+            nv_rs_bringup_note(self.pci, 0x4c47_0713, self.rd32(0x280c));
+            nv_rs_bringup_note(self.pci, 0x4c47_0714, self.rd32(0x400100));
+            nv_rs_bringup_note(self.pci, 0x4c47_0715, self.rd32(0x400704));
+            nv_rs_bringup_note(self.pci, 0x4c47_0716, self.rd32(0x400708));
+            nv_rs_bringup_note(self.pci, 0x4c47_0717, self.rd32(0x400110));
+            nv_rs_bringup_note(self.pci, 0x4c47_0718, self.rd32(0x409b00));
+            nv_rs_bringup_note(self.pci, 0x4c47_0719, self.rd32(0x409814));
+            nv_rs_bringup_note(self.pci, 0x4c47_071a, self.rd32(0x2640));
+            nv_rs_bringup_note(self.pci, 0x4c47_071b, self.rd32(0x2100));
+        }
+    }
+
     /// Maps an arbitrary list of 4 KiB sysmem physical page addresses (`page_phys`)
     /// into a UVM VA space's `pde0` and invalidates the GV100 MMU TLB for `pde3`.
     #[inline(never)]
@@ -7707,6 +7729,18 @@ impl LiveEnginePool {
                 ok
             }
             None => false,
+        }
+    }
+
+    /// Trial218 diagnostic: snapshot fault regs on every GK208 engine.
+    pub fn gk208_fault_snapshot_all(&mut self) {
+        for eng in self.engines.iter_mut() {
+            if eng.active
+                && !eng.pci.is_null()
+                && matches!(eng.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208))
+            {
+                eng.gk208_fault_snapshot();
+            }
         }
     }
 
