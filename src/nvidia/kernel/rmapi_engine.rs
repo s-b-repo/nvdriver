@@ -4611,9 +4611,13 @@ impl LiveEngine {
         self.active = true;
         // Kepler CE pushbuffer self-test (one-shot, torn down before return).
         if profile.id.is_kepler() {
+            if self.gr_ctx_vram != 0 {
+                self.pramin_write32(self.gr_ctx_vram + 0x1c, 1);
+            }
             self.kepler_ce_selftest();
-            // GR self-test disabled: GR ctx-load needs golden generation
-            // (see HANDOFF); kepler_gr_selftest kept for that work.
+            // GR self-test disabled again (trial182/183): still stalls
+            // at GR ctx-load without a generated golden buffer, and its
+            // teardown can transiently break the next load's CE map.
         }
         Ok(())
     }
