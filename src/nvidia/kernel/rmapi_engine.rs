@@ -299,6 +299,12 @@ const GOLDEN_PAGEPOOL_SIZE: u64 = 0x2_0000;
 const GOLDEN_CTX_VA: u64 = 0x1_0040_0000;
 const GOLDEN_ATTRIB_CB_VA: u64 = 0x1_0100_0000;
 const GOLDEN_ATTRIB_CB_SIZE: u32 = 0x98_2c00;
+/// GK208 mmio patch page VA (per-channel CB address patches applied by
+/// the hub at ctx load; page built once at legacy activation).
+const GOLDEN_PATCH_VA: u64 = 0x1_0000_2000;
+/// Patch (addr,data) pair count in the GK208 patch page (bundle 5 +
+/// pagepool 5 + attrib_cb 2 + attrib 4 + patch_ltc 2).
+const GK208_GR_PATCH_PAIRS: u32 = 18;
 
 const PRAMIN_WIN_REG: u64 = 0x1700;
 const PRAMIN_BASE: u64 = 0x70_0000;
@@ -486,6 +492,8 @@ pub struct LiveEngine {
     pub bundle_cb_phys: u64,
     pub pagepool_phys: u64,
     pub attrib_cb_phys: u64,
+    /// GK208 mmio patch page backing (18 pairs, built at activation).
+    pub patch_phys: u64,
     /// Tracking state for clean preemption/unbind on `deactivate()` (unbounded TSG/ChIDs).
     pub used_runlists: u32,
     pub tracked_tsgs: KernelVec<TsgTrack>,
@@ -572,6 +580,7 @@ impl LiveEngine {
             bundle_cb_phys: 0,
             pagepool_phys: 0,
             attrib_cb_phys: 0,
+            patch_phys: 0,
             used_runlists: 0,
             tracked_tsgs: KernelVec::new(),
             tracked_channels: KernelVec::new(),
@@ -2868,6 +2877,114 @@ impl LiveEngine {
     /// Propagates `NV_ERR_TIMEOUT` (`0x65`) when a timed-out CE scrub/copy cannot be retired so
     /// callers fail channel registration instead of binding a GR channel without its context.
     #[inline(never)]
+    /// GK208: rewrite a fresh per-TSG golden clone header (mmio patch
+    /// pair count + patch VA) so hub ctx_mmio_exec patches the CB
+    /// address regs at load. The master template header is clobbered
+    /// by the GR self-test during activation, so clones must not
+    /// inherit it verbatim.
+    #[inline(never)]
+    fn gk208_gr_patch_header(&mut self, vram: u64) {
+        if !matches!(self.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208)) {
+            return;
+        }
+        self.pramin_write32(vram, GK208_GR_PATCH_PAIRS);
+        self.pramin_write32(vram + 4, (GOLDEN_PATCH_VA >> 8) as u32);
+        self.flush_bus();
+    }
+
+    /// GK208 production GR ectx bind (trial210): clone the golden MAIN
+    /// context per TSG (cached in `tsg_gr_ctxs`), map clone + global
+    /// CBs + patch page into the channel root (decoded from the v1 PDB
+    /// words at inst+0x200/204) at GOLDEN_*_VA, and point inst+0x210 at
+    /// the clone. Returns true when ectx is bound by this helper.
+    /// Mirrors the proven GR self-test recipe; idempotent across
+    /// submits (cache hit + same mappings/inst words rewritten).
+    #[inline(never)]
+    fn legacy_gr_bind_ectx(&mut self, inst: u64, tsg_id: u32) -> bool {
+        let main_sz = self.gr_ctx_sizes[0].size;
+        if main_sz == 0
+            || self.gr_ctx_vram == 0
+            || self.patch_phys == 0
+            || self.bundle_cb_phys == 0
+            || self.pagepool_phys == 0
+            || self.attrib_cb_phys == 0
+        {
+            return false;
+        }
+        let mut clone: u64 = 0;
+        for slot in self.tsg_gr_ctxs.iter() {
+            if slot.active && slot.group_id == tsg_id {
+                clone = slot.vram;
+                break;
+            }
+        }
+        if clone == 0 {
+            let Some(fresh) = self.alloc_vram(main_sz, 0x1000) else {
+                return false;
+            };
+            self.pramin_copy(fresh, self.gr_ctx_vram, main_sz);
+            self.gk208_gr_patch_header(fresh);
+            clone = fresh;
+            let _ = self.tsg_gr_ctxs.push(TsgGrCtx {
+                active: true,
+                group_id: tsg_id,
+                vram: clone,
+            });
+        }
+        let w200 = self.pramin_read32(inst + 0x200);
+        let w204 = self.pramin_read32(inst + 0x204);
+        let root = (u64::from(w204 & 0xff) << 32) | u64::from(w200 & !0xfff);
+        if root == 0 {
+            return false;
+        }
+        let tpc_raw = self.rd32(0x502608) & 0x1f;
+        let tpc_total: u64 = if tpc_raw == 0 || tpc_raw > 8 {
+            2
+        } else {
+            u64::from(tpc_raw)
+        };
+        let attrib_bytes = (0x20u64 * (0x324 + 0x7ff) * tpc_total).div_ceil(0x1000) * 0x1000;
+        let ctx_bytes = main_sz.div_ceil(0x1000) * 0x1000;
+        if self.uvm_map_range(root, root, GOLDEN_CTX_VA, clone, ctx_bytes, true).is_none()
+            || self
+                .uvm_map_range(root, root, GOLDEN_BUNDLE_CB_VA, self.bundle_cb_phys, 0x3000, true)
+                .is_none()
+            || self
+                .uvm_map_range(root, root, GOLDEN_PAGEPOOL_VA, self.pagepool_phys, 0x8000, true)
+                .is_none()
+            || self
+                .uvm_map_range(
+                    root,
+                    root,
+                    GOLDEN_ATTRIB_CB_VA,
+                    self.attrib_cb_phys,
+                    attrib_bytes,
+                    true,
+                )
+                .is_none()
+            || self
+                .uvm_map_range(root, root, GOLDEN_PATCH_VA, self.patch_phys, 0x1000, true)
+                .is_none()
+        {
+            return false;
+        }
+        self.pramin_write32(
+            inst + 0x210,
+            ((GOLDEN_CTX_VA as u32) & !0xfff) | 4,
+        );
+        self.pramin_write32(inst + 0x214, ((GOLDEN_CTX_VA >> 32) as u32) & 0xff);
+        let ramfc_ac = self.pramin_read32(inst + 0xac);
+        self.pramin_write32(inst + 0xac, ramfc_ac | 0x1_0000);
+        self.flush_bus();
+        unsafe {
+            nv_rs_bringup_note(self.pci, 0x4c47_0700, self.pramin_read32(inst + 0x210));
+            nv_rs_bringup_note(self.pci, 0x4c47_0701, root as u32);
+            nv_rs_bringup_note(self.pci, 0x4c47_0702, clone as u32);
+        }
+        true
+    }
+
+
     pub fn gr_context_buffer_for_group(
         &mut self,
         group_id: u32,
@@ -2914,6 +3031,7 @@ impl LiveEngine {
                     return Err(NvStatus(0x65));
                 }
             }
+            self.gk208_gr_patch_header(vram);
             self.tsg_gr_ctxs.as_mut_slice()[pos] = TsgGrCtx {
                 active: true,
                 group_id,
@@ -2933,6 +3051,7 @@ impl LiveEngine {
             }
             ScrubCeOutcome::RetirePending => return Err(NvStatus(0x65)),
         }
+        self.gk208_gr_patch_header(vram);
         let _ = self.tsg_gr_ctxs.push(TsgGrCtx {
             active: true,
             group_id,
@@ -2944,6 +3063,23 @@ impl LiveEngine {
     /// Returns `(va, phys, size)` triples for the 3 global GR circular buffers
     /// (`BUNDLE_CB`, `PAGEPOOL`, `ATTRIBUTE_CB`) referenced by the saved golden context.
     pub fn global_ctx_buffers_phys(&self) -> [(u64, u64, u64); 3] {
+        if matches!(self.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208)) {
+            // GK208-sized globals (bundle 0x3000 / pagepool 0x8000 /
+            // attrib per-TPC formula), allocated at legacy activation.
+            let tpc_raw = self.rd32(0x502608) & 0x1f;
+            let tpc_total: u64 = if tpc_raw == 0 || tpc_raw > 8 {
+                2
+            } else {
+                u64::from(tpc_raw)
+            };
+            let attrib_bytes =
+                (0x20u64 * (0x324 + 0x7ff) * tpc_total).div_ceil(0x1000) * 0x1000;
+            return [
+                (GOLDEN_BUNDLE_CB_VA, self.bundle_cb_phys, 0x3000),
+                (GOLDEN_PAGEPOOL_VA, self.pagepool_phys, 0x8000),
+                (GOLDEN_ATTRIB_CB_VA, self.attrib_cb_phys, attrib_bytes),
+            ];
+        }
         let attrib_bytes = u64::from(GOLDEN_ATTRIB_CB_SIZE).div_ceil(0x1000) * 0x1000;
         [
             (
@@ -4962,6 +5098,82 @@ impl LiveEngine {
                 nv_rs_bringup_note(pci, 0x4c47_0b02, self.pramin_read32(self.gr_ctx_vram + 0x100));
             }
         }
+        // GK208 global CBs + mmio patch page (trial210): allocated once
+        // per activation so production GR channels (runlist_submit hook)
+        // can map them into any channel root at GOLDEN_*_VA. Sizes are
+        // GK208's (bundle 0x3000 / pagepool 0x8000 / attrib per-TPC);
+        // patch pairs mirror the GR self-test list verbatim.
+        if profile.id.is_kepler() {
+            let tpc_raw = self.rd32(0x502608) & 0x1f;
+            let tpc_total: u64 = if tpc_raw == 0 || tpc_raw > 8 {
+                2
+            } else {
+                u64::from(tpc_raw)
+            };
+            let attrib_bytes = (0x20u64 * (0x324 + 0x7ff) * tpc_total).div_ceil(0x1000) * 0x1000;
+            if let Some(p) = self.alloc_vram(0x3000, 0x1000) {
+                self.pramin_zero(p, 0x3000);
+                self.bundle_cb_phys = p;
+            }
+            if let Some(p) = self.alloc_vram(0x8000, 0x1000) {
+                self.pramin_zero(p, 0x8000);
+                self.pagepool_phys = p;
+            }
+            if let Some(p) = self.alloc_vram(attrib_bytes, 0x1000) {
+                self.pramin_zero(p, attrib_bytes);
+                self.attrib_cb_phys = p;
+            }
+            if let Some(patch_page) = self.alloc_vram(0x1000, 0x1000) {
+                self.pramin_zero(patch_page, 0x1000);
+                self.patch_phys = patch_page;
+                let mut nr = 0u64;
+                let mut patch = |this: &mut Self, addr: u32, data: u32| {
+                    this.pramin_write32(patch_page + nr * 4, addr);
+                    this.pramin_write32(patch_page + nr * 4 + 4, data);
+                    nr += 2;
+                };
+                patch(self, 0x408004, (GOLDEN_BUNDLE_CB_VA >> 8) as u32);
+                patch(self, 0x408008, 0x8000_0000 | 0x30);
+                patch(self, 0x418808, (GOLDEN_BUNDLE_CB_VA >> 8) as u32);
+                patch(self, 0x41880c, 0x8000_0000 | 0x30);
+                patch(self, 0x4064c8, 0x00c2_0200);
+                patch(self, 0x40800c, (GOLDEN_PAGEPOOL_VA >> 8) as u32);
+                patch(self, 0x408010, 0x8000_0000);
+                patch(self, 0x419004, (GOLDEN_PAGEPOOL_VA >> 8) as u32);
+                patch(self, 0x419008, 0);
+                patch(self, 0x4064cc, 0x8000_0000);
+                patch(
+                    self,
+                    0x418810,
+                    0x8000_0000 | ((GOLDEN_ATTRIB_CB_VA >> 12) as u32),
+                );
+                patch(
+                    self,
+                    0x419848,
+                    0x1000_0000 | ((GOLDEN_ATTRIB_CB_VA >> 12) as u32),
+                );
+                patch(self, 0x405830, (0x218 << 16) | 0x648);
+                patch(self, 0x4064c4, ((0x648 / 4) << 16) | 0xffff);
+                patch(
+                    self,
+                    0x5030c0,
+                    (1 << 28) | ((0x218 * tpc_total as u32) << 16),
+                );
+                patch(
+                    self,
+                    0x5030e4,
+                    ((0x648 * tpc_total as u32) << 16) | (0x324 * tpc_total as u32),
+                );
+                let ltc0 = self.rd32(0x17e91c);
+                let ltc1 = self.rd32(0x17e920);
+                patch(self, 0x17e91c, ltc0);
+                patch(self, 0x17e920, ltc1);
+                self.flush_bus();
+                unsafe {
+                    nv_rs_bringup_note(pci, 0x4c47_0705, (nr / 2) as u32 | tpc_raw << 16);
+                }
+            }
+        }
         // Kepler CE pushbuffer self-test (one-shot, torn down before return).
         if profile.id.is_kepler() {
             if self.gr_ctx_vram != 0 {
@@ -6097,6 +6309,54 @@ impl Engine for LiveEngine {
         self.used_runlists |= 1u32 << rl;
         let idx = usize::from(self.runlist_flip[rl]);
         let buf = self.runlist_bufs[rl][idx];
+        // GK208 production GR (trial210): before submitting runlist 0,
+        // bind the per-TSG ectx clone + global CBs into the first
+        // channel's root and preset FECS NEW_CTX valid (PFIFO does not
+        // preset it in our setup; hub ctxsw would no-op). First channel
+        // only — multi-TSG interleaved runlists are not covered yet.
+        // On preset timeout return TIMEOUT before any submit register
+        // is written; core schedule marks pending and retries cleanly.
+        if runlist == 0
+            && matches!(self.arch_mode, EngineArchMode::Maxwell(ChipId::Gk208))
+        {
+            let mut tsg_id = 0u32;
+            let mut inst_words = 0u32;
+            for i in 0..self.runlist_entries {
+                let w0 = self.pramin_read32(buf + u64::from(i) * 8);
+                let w1 = self.pramin_read32(buf + u64::from(i) * 8 + 4);
+                if w0 & 0x2000 != 0 {
+                    tsg_id = w0 & 0xfff;
+                } else if w1 & 0x0fff_ffff != 0 {
+                    inst_words = w1 & 0x0fff_ffff;
+                    break;
+                }
+            }
+            if inst_words != 0 {
+                let inst = u64::from(inst_words) << 12;
+                if self.legacy_gr_bind_ectx(inst, tsg_id) {
+                    self.wr32(0x409b04, 0x8000_0000 | inst_words);
+                    self.wr32(0x409000, 0x100);
+                    self.flush_bus();
+                    let mut preset_poll = 0u32;
+                    let mut preset_cur = 0u32;
+                    while preset_poll < 200 {
+                        preset_cur = self.rd32(0x409b00);
+                        if preset_cur & 0x8000_0000 != 0 {
+                            break;
+                        }
+                        preset_poll += 1;
+                        unsafe { nv_rs_os_busy_us(1000) };
+                    }
+                    unsafe {
+                        nv_rs_bringup_note(self.pci, 0x4c47_0703, preset_poll);
+                        nv_rs_bringup_note(self.pci, 0x4c47_0704, preset_cur);
+                    }
+                    if preset_cur & 0x8000_0000 == 0 {
+                        return NvStatus(0x65);
+                    }
+                }
+            }
+        }
         self.flush_bus();
         self.wr32(RUNLIST_BASE_REG, (buf >> 12) as u32);
         self.wr32(RUNLIST_SUBMIT_REG, (runlist << 20) | self.runlist_entries);
