@@ -331,6 +331,60 @@ mod tests {
         assert_eq!(board.connector_count(), 0);
     }
 
+    /// GK208M (Toshiba L50-A0329) live-logged DCB shape (trials 229-231,
+    /// notes 4c470400-40b): version 0x40, header len 27, entry count 0,
+    /// connector table version 0x40 / hdr 5 / count 0 / size 4. The board
+    /// VBIOS describes zero display outputs — Intel owns every connector on
+    /// this muxless Optimus unit, so the NVIDIA side must stay headless.
+    fn make_toshiba_gk208_dcb() -> [u8; 512] {
+        let mut img = [0u8; 512];
+        let dcb = 64usize;
+        img[dcb] = 0x40; // version 4.0 (live: 0x40)
+        img[dcb + 1] = 27; // header length (live: 27)
+        img[dcb + 2] = 0; // entry count (live: 0)
+        img[dcb + 3] = 8; // entry size (live: 8)
+        img[dcb + 6..dcb + 10].copy_from_slice(&DCB_SIGNATURE.to_le_bytes());
+        // Connector table ptr at DCB+20 (live: 0x6514), valid header with 0.
+        let conn = 320usize;
+        img[dcb + 20..dcb + 22].copy_from_slice(&(conn as u16).to_le_bytes());
+        img[conn] = 0x40;
+        img[conn + 1] = 5;
+        img[conn + 2] = 0;
+        img[conn + 3] = 4;
+        img
+    }
+
+    #[test]
+    fn toshiba_gk208_dcb_is_headless_with_empty_connector_table() {
+        let img = make_toshiba_gk208_dcb();
+        let board = BoardOutputs::enumerate(&img, 64).expect("valid GK208M DCB");
+        assert!(board.is_headless());
+        assert_eq!(board.output_count(), 0);
+        assert_eq!(board.connector_count(), 0);
+        // Kepler profile: zero output descriptors means display_present
+        // stays 0 (caps honesty, commit 4cb6be9a).
+        let prof = DisplayProfile::for_family(ArchFamily::Kepler);
+        assert_eq!(prof.disp_class, 0);
+        assert_eq!(
+            board.validate_heads(&prof),
+            Ok(()),
+            "zero outputs never claim a head"
+        );
+        // The header we generate matches the live-logged words exactly.
+        let mut hdr = [0u8; 60];
+        assert_eq!(
+            rom_dcb::parse_header(&img, 64, &mut hdr),
+            Ok(NvStatus::OK)
+        );
+        assert_eq!(u32::from_le_bytes([hdr[0], hdr[1], hdr[2], hdr[3]]), 27);
+        assert_eq!(hdr[4], 0);
+        assert_eq!(hdr[5], 8);
+        assert_eq!(
+            u32::from_le_bytes([hdr[36], hdr[37], hdr[38], hdr[39]]),
+            320
+        );
+    }
+
     #[test]
     fn rejects_invalid_offsets_signatures_and_excess_heads() {
         let img = [0u8; 64];
